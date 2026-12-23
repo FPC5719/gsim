@@ -96,6 +96,13 @@ info        [0-9A-Za-z.{}:,/ _-]+
 <normal>SInt                    { yylval->typeGround = "SInt";       return token::IntType; }
 <normal>Probe                   { yylval->typeGround = "Probe";      return token::ProbeType; }
 <normal>probe                   { yylval->typeGround = "probe";      return token::Probe; }
+<normal>Choice                  { return token::ChoiceKeyword; }
+<normal>choice                  { return token::ChoiceKeyword; }
+<normal>choice_domain           { return token::ChoiceDomain; }
+<normal>choice_case             { return token::ChoiceCase; }
+<normal>propassign              { return token::PropAssign; }
+<normal>paraminstchoice         { return token::ParamInstChoice; }
+<normal>width                   { return token::Width; }
 <normal>Analog                  { yylval->typeGround = "Analog";     return token::anaType; }
 <normal>Fixed                   { yylval->typeGround = "Fixed";      return token::FixedType; }
 <normal>flip                    { return token::Flip;}

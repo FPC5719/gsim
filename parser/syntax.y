@@ -64,7 +64,7 @@ int p_stoi(const char* str);
 %token RightArrow "=>"
 %token Leftarrow "<-"
 %token DataType Depth ReadLatency WriteLatency ReadUnderwrite Reader Writer Readwriter Write Read Infer Rdwr Mport
-%token Layer Layerblock
+%token Layer Layerblock ChoiceKeyword ChoiceDomain ChoiceCase PropAssign ParamInstChoice Width
 %token Cat
 /* internal node */
 %type <intVal> width
@@ -73,6 +73,7 @@ int p_stoi(const char* str);
 %type <pnode> chirrtl_memory chirrtl_memory_datatype chirrtl_memory_port
 %type <pnode> reference expr primop_2expr primop_1expr primop_1expr1int primop_1expr2int
 %type <pnode> field type_aggregate type_ground circuit
+%type <pnode> choice_domain choice_case choice_cases choice_arm choice_arms property_expr
 %type <strVal> info ALLID ext_defname intrinsic_params intrinsic_param_list intrinsic_param
 /* %token <pnode> */
 
@@ -108,6 +109,12 @@ ALLID: ID {$$ = $1; }
     | Module { $$ = "module"; }
     | Const { $$ = "const"; }
     | Layer { $$ = "layer"; }
+    | Width { $$ = "width"; }
+    | ChoiceKeyword { $$ = "choice"; }
+    | ChoiceDomain { $$ = "choice_domain"; }
+    | ChoiceCase { $$ = "choice_case"; }
+    | PropAssign { $$ = "propassign"; }
+    | ParamInstChoice { $$ = "paraminstchoice"; }
     ;
 /* Fileinfo communicates Chisel source file and line/column info */
 info:               { $$ = NULL;}
@@ -124,9 +131,10 @@ type_ground: Clock              { $$ = newPNode(P_Clock, synlineno()); }
     | Reset                     { $$ = newPNode(P_RESET, synlineno()); $$->setWidth(1); $$->setSign(0);}
     | AsyReset                  { $$ = newPNode(P_ASYRESET, synlineno()); $$->setWidth(1); $$->setSign(0);}
     | IntType width             { $$ = newPNode(P_INT_TYPE, synlineno(), $IntType); $$->setWidth($width); $$->setSign($IntType[0] == 'S'); }
-    | ProbeType '<' IntType '>' { $$ = newPNode(P_INT_TYPE, synlineno(), $IntType); $$->setWidth(-1); $$->setSign($IntType[0] == 'S'); }
-    | ProbeType '<' IntType width '>' { $$ = newPNode(P_INT_TYPE, synlineno(), $IntType); $$->setWidth($width); $$->setSign($IntType[0] == 'S'); }
-    | ProbeType '<' IntType '<' INT ">>" { $$ = newPNode(P_INT_TYPE, synlineno(), $IntType); $$->setWidth(p_stoi($INT)); $$->setSign($IntType[0] == 'S'); }
+    | ProbeType '<' IntType '>' { $$ = newPNode(P_INT_TYPE, synlineno(), $IntType); $$->setWidth(-1); $$->setSign($IntType[0] == 'S'); $$->isProbe = true; }
+    | ProbeType '<' IntType width '>' { $$ = newPNode(P_INT_TYPE, synlineno(), $IntType); $$->setWidth($width); $$->setSign($IntType[0] == 'S'); $$->isProbe = true; }
+    | ProbeType '<' IntType '<' INT ">>" { $$ = newPNode(P_INT_TYPE, synlineno(), $IntType); $$->setWidth(p_stoi($INT)); $$->setSign($IntType[0] == 'S'); $$->isProbe = true; }
+    | ChoiceKeyword Of ALLID { $$ = newPNode(P_CHOICE_TYPE, synlineno(), $ALLID); }
     | anaType width             { TODO(); }
     | FixedType width binary_point  { TODO(); }
     ;
@@ -172,6 +180,9 @@ expr: IntType width '(' ')'     { $$ = newPNode(P_EXPR_INT_NOINIT, synlineno(), 
     | primop_1expr1int  { $$ = $1; }
     | primop_1expr2int  { $$ = $1; }
     | Cat cat_args ')'  { $$ = $cat_args; }
+    ;
+property_expr: reference { $$ = $1; }
+    | ChoiceKeyword '(' ALLID[domain] ',' ALLID[caseName] ')' { $$ = newPNodeWithInfo(P_CHOICE_CONST, synlineno(), $domain, $caseName); }
     ;
 reference: ALLID  { $$ = newPNode(P_REF, synlineno(), $1); }
     | reference[ref] '.' ALLID    { $$ = $ref; $ref->appendChild(newPNode(P_REF_DOT, synlineno(), $ALLID)); }
@@ -237,6 +248,12 @@ statement: Wire ALLID ':' type info    { $$ = newPNodeWithInfo(P_WIRE_DEF, $type
     | chirrtl_memory_port { $$ = $1; }
     | Inst ALLID[instName] Of ALLID[modName] info    { $$ = newPNodeWithInfo(P_INST, synlineno(), $info, $instName); $$->appendExtraInfo($modName); }
     | Node ALLID '=' expr info { $$ = newPNodeWithInfo(P_NODE, synlineno(), $info, $ALLID, {$expr}); }
+    | PropAssign reference ',' property_expr info { $$ = newPNodeWithInfo(P_PROP_ASSIGN, synlineno(), $info, nullptr, {$reference, $property_expr}); }
+    | ParamInstChoice ALLID[instName] property_expr Of ALLID[modName] ':' info INDENT choice_arms DEDENT {
+          $$ = newPNodeWithInfo(P_PARAM_INST_CHOICE, synlineno(), $info, $instName, {$property_expr});
+          $$->appendExtraInfo($modName);
+          for (PNode* arm : $choice_arms->child) $$->appendChild(arm);
+      }
     | Connect reference ',' expr info { $$ = newPNodeWithInfo(P_CONNECT, $reference->lineno, $info, nullptr, {$reference, $expr}); }
     | Connect reference ',' Read '(' expr ')' info { $$ = newPNodeWithInfo(P_CONNECT, $reference->lineno, $info, nullptr, {$reference, $expr}); }
     | reference "<-" expr info  { $$ = newPNodeWithInfo(P_PAR_CONNECT, $reference->lineno, $info, nullptr, {$reference, $expr}); }
@@ -268,6 +285,28 @@ statement: Wire ALLID ':' type info    { $$ = newPNodeWithInfo(P_WIRE_DEF, $type
       }
     | layerblock_stmt { $$ = $1; }
     | Skip info { $$ = NULL; }
+    ;
+choice_arm: ALLID[caseName] RightArrow ALLID[targetName] info {
+        $$ = newPNodeWithInfo(P_CHOICE_ARM, synlineno(), $info, $caseName);
+        $$->appendExtraInfo($targetName);
+    }
+    ;
+choice_arms: choice_arm { $$ = newPNode(P_EMPTY, synlineno()); $$->appendChild($1); }
+    | choice_arms choice_arm { $$ = $1; $$->appendChild($2); }
+    ;
+choice_case: ChoiceCase ALLID[caseName] '=' INT info {
+        $$ = newPNodeWithInfo(P_CHOICE_CASE, synlineno(), $info, $caseName);
+        $$->appendExtraInfo($INT);
+    }
+    ;
+choice_cases: choice_case { $$ = newPNode(P_EMPTY, synlineno()); $$->appendChild($1); }
+    | choice_cases choice_case { $$ = $1; $$->appendChild($2); }
+    ;
+choice_domain: ChoiceDomain ALLID[domainName] Width INT ':' info INDENT choice_cases DEDENT {
+        $$ = newPNodeWithInfo(P_CHOICE_DOMAIN, synlineno(), $info, $domainName);
+        $$->setWidth(p_stoi($INT));
+        for (PNode* choiceCase : $choice_cases->child) $$->appendChild(choiceCase);
+    }
     ;
 /* module definitions */
 port: Input ALLID ':' type info    { $$ = newPNodeWithInfo(P_INPUT, synlineno(), $info, $ALLID, {$type}); }
@@ -327,6 +366,7 @@ version: Firrtl Version INT '.' INT '.' INT { }
 cir_mods:                          { $$ = newPList(); }
 		| cir_mods[list] module    { $$ = $list; $$->append($module); }
 		| cir_mods[list] extmodule { $$ = $list; $$->append($extmodule); }
+		| cir_mods[list] choice_domain { $$ = $list; $$->append($choice_domain); }
 		| cir_mods layer_decl      { $$ = $1; }
 		| cir_mods intmodule       { TODO(); } // TODO
 		;

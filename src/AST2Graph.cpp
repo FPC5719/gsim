@@ -2,23 +2,24 @@
   Generate design graph (the intermediate representation of the input circuit) from AST
 */
 
-
 #include "common.h"
 #include <stack>
 #include <map>
 #include <utility>
 
 /* check the node type and children num */
-#define TYPE_CHECK(node, min, max,...) typeCheck(node, (const int[]){__VA_ARGS__}, sizeof((const int[]){__VA_ARGS__}) / sizeof(int), min, max)
-#define SEP_MODULE globalConfig.sep_module.c_str() // seperator for module
-#define SEP_AGGR   globalConfig.sep_aggr.c_str()
+#define TYPE_CHECK(node, min, max, ...) \
+  typeCheck(node, (const int[]){__VA_ARGS__}, sizeof((const int[]){__VA_ARGS__}) / sizeof(int), min, max)
+#define SEP_MODULE globalConfig.sep_module.c_str()  // seperator for module
+#define SEP_AGGR globalConfig.sep_aggr.c_str()
 
 #define MOD_IN(module) ((module == P_EXTMOD) ? NODE_EXT_IN : (module == P_MOD ? NODE_OTHERS : NODE_INP))
 #define MOD_OUT(module) ((module == P_EXTMOD) ? NODE_EXT_OUT : (module == P_MOD ? NODE_OTHERS : NODE_OUT))
-#define MOD_EXT_FLIP(type) (type == NODE_INP ? NODE_OUT : \
-                           (type == NODE_OUT ? NODE_INP : \
-                           (type == NODE_EXT_IN ? NODE_EXT_OUT : \
-                           (type == NODE_EXT_OUT ? NODE_EXT_IN : type))))
+#define MOD_EXT_FLIP(type)            \
+  (type == NODE_INP                   \
+       ? NODE_OUT                     \
+       : (type == NODE_OUT ? NODE_INP \
+                           : (type == NODE_EXT_IN ? NODE_EXT_OUT : (type == NODE_EXT_OUT ? NODE_EXT_IN : type))))
 
 #define RW_COND_READ 0
 
@@ -40,8 +41,9 @@ static std::map<std::string, PNode*> moduleMap;
   field of a bundle */
 static std::stack<std::string> prefixTrace;
 static std::map<std::string, Node*> allSignals;
-static std::map<std::string, AggrParentNode*> allAggr; // CHECK: any other aggr nodes ?
-static std::vector<std::pair<bool/* Which branch */, Node* /* Condition of this branch */>> whenTrace;  // Are we inside a when branch? If so, how deep?
+static std::map<std::string, AggrParentNode*> allAggr;  // CHECK: any other aggr nodes ?
+static std::vector<std::pair<bool /* Which branch */, Node* /* Condition of this branch */>>
+    whenTrace;  // Are we inside a when branch? If so, how deep?
 static std::set<std::string> moduleInstances;
 
 static std::set<Node*> stmtsNodes;
@@ -51,9 +53,10 @@ static std::map<std::string, std::pair<std::vector<Node*>, std::vector<AggrParen
 static inline void typeCheck(PNode* node, const int expect[], int size, int minChildNum, int maxChildNum) {
   const int* expectEnd = expect + size;
   Assert((size == 0) || (std::find(expect, expectEnd, node->type) != expectEnd),
-    "The type of node %s should in {%d...}, got %d\n", node->name, expect[0], node->type);
+         "The type of node %s should in {%d...}, got %d\n", node->name, expect[0], node->type);
   Assert(node->getChildNum() >= minChildNum && node->getChildNum() <= maxChildNum,
-    "the childNum %d of node %s is out of bound [%d, %d]", node->getChildNum(), node->name, minChildNum, maxChildNum);
+         "the childNum %d of node %s is out of bound [%d, %d]", node->getChildNum(), node->name, minChildNum,
+         maxChildNum);
 }
 
 static inline Node* allocNode(NodeType type = NODE_OTHERS, std::string name = "", int lineno = -1) {
@@ -73,7 +76,7 @@ static inline void addSignal(std::string s, Node* n) {
 
 static inline Node* getSignal(std::string s) {
   Assert(allSignals.find(s) != allSignals.end(), "Signal %s is not in allSignals\n", s.c_str());
-  return allSignals[s];  
+  return allSignals[s];
 }
 
 static inline void addAggr(std::string s, AggrParentNode* n) {
@@ -94,29 +97,22 @@ static inline bool isAggr(std::string s) {
   Assert(0, "%s is not added\n", s.c_str());
 }
 
-static inline std::string prefix(std::string ch) {
-  return prefixTrace.empty() ? "" : prefixTrace.top() + ch;
-}
+static inline std::string prefix(std::string ch) { return prefixTrace.empty() ? "" : prefixTrace.top() + ch; }
 
 static inline std::string topPrefix() {
   Assert(!prefixTrace.empty(), "prefix is empty");
   return prefixTrace.top();
 }
 
-static inline std::string prefixName(std::string ch, std::string name) {
-  return prefix(ch) + name;
-}
+static inline std::string prefixName(std::string ch, std::string name) { return prefix(ch) + name; }
 
-static inline void prefix_append(std::string ch, std::string str) {
-  prefixTrace.push(prefix(ch) + str);
-}
+static inline void prefix_append(std::string ch, std::string str) { prefixTrace.push(prefix(ch) + str); }
 
-static inline void prefix_pop() {
-  prefixTrace.pop();
-}
+static inline void prefix_pop() { prefixTrace.pop(); }
 
 static inline std::string replacePrefix(std::string oldPrefix, std::string newPrefix, std::string str) {
-  Assert(str.compare(0, oldPrefix.length(), oldPrefix) == 0, "member name %s does not start with %s", str.c_str(), oldPrefix.c_str());
+  Assert(str.compare(0, oldPrefix.length(), oldPrefix) == 0, "member name %s does not start with %s", str.c_str(),
+         oldPrefix.c_str());
   return newPrefix + str.substr(oldPrefix.length());
 }
 /* return the trailing string of the last $ */
@@ -129,23 +125,21 @@ int countEmptyENodeWhen(ENode* enode) {
   int ret = 0;
   std::stack<ENode*> s;
   s.push(enode);
-  while(!s.empty()) {
+  while (!s.empty()) {
     ENode* top = s.top();
     s.pop();
     for (ENode* childENode : top->child) {
       if (childENode) s.push(childENode);
     }
     if (top->opType == OP_WHEN) {
-      if (!top->getChild(1)) ret ++;
-      if (!top->getChild(2)) ret ++;
+      if (!top->getChild(1)) ret++;
+      if (!top->getChild(2)) ret++;
     }
   }
   return ret;
 }
 
-int countEmptyWhen(ExpTree* tree) {
-  return countEmptyENodeWhen(tree->getRoot());
-}
+int countEmptyWhen(ExpTree* tree) { return countEmptyENodeWhen(tree->getRoot()); }
 
 /*
 field: ALLID ':' type { $$ = newNode(P_FIELD, synlineno(), $1, 1, $3); }
@@ -160,7 +154,6 @@ TypeInfo* visitField(graph* g, PNode* field, NodeType parentType) {
   if (field->type == P_FLIP_FIELD) info->flip();
   prefix_pop();
   return info;
-  
 }
 
 /*
@@ -170,18 +163,16 @@ fields:                      { $$ = newPList(); }
 */
 TypeInfo* visitFields(graph* g, PNode* fields, NodeType parentType) {
   TypeInfo* info = new TypeInfo();
-  for (int i = 0; i < fields->getChildNum(); i ++) {
+  for (int i = 0; i < fields->getChildNum(); i++) {
     PNode* field = fields->getChild(i);
     TypeInfo* fieldInfo = visitField(g, field, parentType);
     NodeType curType = parentType;
-    if (field->type == P_FLIP_FIELD) {
-      curType = MOD_EXT_FLIP(parentType);
-    }
-    if (!fieldInfo->isAggr()) { // The type of field is ground
+    if (field->type == P_FLIP_FIELD) { curType = MOD_EXT_FLIP(parentType); }
+    if (!fieldInfo->isAggr()) {  // The type of field is ground
       Node* fieldNode = allocNode(curType, prefixName(SEP_AGGR, field->name), fields->lineno);
       fieldNode->updateInfo(fieldInfo);
       info->add(fieldNode, field->type == P_FLIP_FIELD);
-    } else { // The type of field is aggregate
+    } else {  // The type of field is aggregate
       info->mergeInto(fieldInfo);
     }
     delete fieldInfo;
@@ -204,21 +195,26 @@ TypeInfo* visitType(graph* g, PNode* ptype, NodeType parentType) {
   switch (ptype->type) {
     case P_Clock:
       info = new TypeInfo();
-      info->set_sign(false); info->set_width(1);
-      info->set_clock(true); info->set_reset(UINTRESET);
+      info->set_sign(false);
+      info->set_width(1);
+      info->set_clock(true);
+      info->set_reset(UINTRESET);
       break;
     case P_INT_TYPE:
       info = new TypeInfo();
-      info->set_sign(ptype->sign); info->set_width(ptype->width);
+      info->set_sign(ptype->sign);
+      info->set_width(ptype->width);
       info->set_reset(UINTRESET);
       break;
     case P_RESET:
       info = new TypeInfo();
-      info->set_sign(false); info->set_width(1);
+      info->set_sign(false);
+      info->set_width(1);
       break;
     case P_ASYRESET:
       info = new TypeInfo();
-      info->set_sign(false); info->set_width(1);
+      info->set_sign(false);
+      info->set_width(1);
       info->set_reset(ASYRESET);
       break;
     case P_AG_FIELDS:
@@ -230,8 +226,7 @@ TypeInfo* visitType(graph* g, PNode* ptype, NodeType parentType) {
       info = visitType(g, ptype->getChild(0), parentType);
       info->addDim(p_stoi(ptype->getExtra(0)));
       break;
-    default:
-      Panic();
+    default: Panic();
   }
   Assert(info, "info should not be empty");
   return info;
@@ -264,22 +259,23 @@ TypeInfo* visitPort(graph* g, PNode* port, PNodeType modType) {
 void visitTopPorts(graph* g, PNode* ports) {
   TYPE_CHECK(ports, 0, INT32_MAX, P_PORTS);
   // visit all ports
-  for (int i = 0; i < ports->getChildNum(); i ++) {
+  for (int i = 0; i < ports->getChildNum(); i++) {
     PNode* port = ports->getChild(i);
     TypeInfo* info = visitPort(g, port, P_CIRCUIT);
     for (auto entry : info->members) {
       Node* node = entry.first;
       addSignal(node->name, node);
-      if (node->type == NODE_INP) g->input.push_back(node);
-      else if (node->type == NODE_OUT) g->output.push_back(node);
+      if (node->type == NODE_INP)
+        g->input.push_back(node);
+      else if (node->type == NODE_OUT)
+        g->output.push_back(node);
     }
-    for (AggrParentNode* aggr : info->aggrParent) {
-      addAggr(aggr->name, aggr);
-    }
+    for (AggrParentNode* aggr : info->aggrParent) { addAggr(aggr->name, aggr); }
   }
 }
 /*
-expr: IntType width '(' ')'     { $$ = newNode(P_EXPR_INT_NOINIT, synlineno(), $1, 0); $$->setWidth($2); $$->setSign($1[0] == 'S');}
+expr: IntType width '(' ')'     { $$ = newNode(P_EXPR_INT_NOINIT, synlineno(), $1, 0); $$->setWidth($2);
+$$->setSign($1[0] == 'S');}
 */
 ASTExpTree* visitIntNoInit(graph* g, PNode* expr) {
   TYPE_CHECK(expr, 0, 0, P_EXPR_INT_NOINIT);
@@ -299,16 +295,15 @@ ASTExpTree* visitInvalid(graph* g, PNode* expr) {
   return ret;
 }
 /*
-| IntType width '(' INT ')' { $$ = newNode(P_EXPR_INT_INIT, synlineno(), $1, 0); $$->setWidth($2); $$->setSign($1[0] == 'S'); $$->appendExtraInfo($4);}
+| IntType width '(' INT ')' { $$ = newNode(P_EXPR_INT_INIT, synlineno(), $1, 0); $$->setWidth($2); $$->setSign($1[0] ==
+'S'); $$->appendExtraInfo($4);}
 */
 ASTExpTree* visitIntInit(graph* g, PNode* expr) {
   TYPE_CHECK(expr, 0, 0, P_EXPR_INT_INIT);
   ASTExpTree* ret = new ASTExpTree(false);
   ret->getExpRoot()->strVal = expr->getExtra(0);
   ret->setType(expr->width, expr->sign);
-  if (!ret->getExpRoot()->strVal.empty() && ret->getExpRoot()->strVal[0] == '-') {
-    ret->getExpRoot()->sign = true;
-  }
+  if (!ret->getExpRoot()->strVal.empty() && ret->getExpRoot()->strVal[0] == '-') { ret->getExpRoot()->sign = true; }
   ret->setOp(OP_INT);
   return ret;
 }
@@ -346,7 +341,7 @@ ASTExpTree* visitReference(graph* g, PNode* expr) {
   TYPE_CHECK(expr, 0, INT32_MAX, P_REF);
   std::string name = prefixName(SEP_MODULE, expr->name);
 
-  for (int i = 0; i < expr->getChildNum(); i ++) {
+  for (int i = 0; i < expr->getChildNum(); i++) {
     if (expr->getChild(i)->type == P_REF_DOT) {
       name += (moduleInstances.find(name) != moduleInstances.end() ? SEP_MODULE : SEP_AGGR);
       name += expr->getChild(i)->name;
@@ -354,7 +349,7 @@ ASTExpTree* visitReference(graph* g, PNode* expr) {
   }
   ASTExpTree* ret = nullptr;
 
-  if (isAggr(name)) { // add all signals and their names into aggr
+  if (isAggr(name)) {  // add all signals and their names into aggr
     AggrParentNode* parent = getAggr(name);
     ret = new ASTExpTree(true, parent->size());
     ret->setAnyParent(parent);
@@ -369,9 +364,9 @@ ASTExpTree* visitReference(graph* g, PNode* expr) {
     ret->getExpRoot()->setNode(getSignal(name));
   }
   // update dimensions
-  for (int i = 0; i < expr->getChildNum(); i ++) {
+  for (int i = 0; i < expr->getChildNum(); i++) {
     PNode* child = expr->getChild(i);
-    switch(child->type) {
+    switch (child->type) {
       case P_REF_IDX_EXPR: ret->addChildSameTree(allocIndex(g, child->getChild(0))); break;
       case P_REF_IDX_INT: ret->addChild(allocIntIndex(child->name)); break;
       case P_REF_DOT: break;
@@ -436,7 +431,8 @@ ASTExpTree* visit1Expr(graph* g, PNode* expr) {
   return ret;
 }
 /*
-primop_1expr1int: E1I1OP expr ',' INT ')' { $$ = newNode(P_1EXPR1INT, synlineno(), $1, 1, $2); $$->appendExtraInfo($4); }
+primop_1expr1int: E1I1OP expr ',' INT ')' { $$ = newNode(P_1EXPR1INT, synlineno(), $1, 1, $2); $$->appendExtraInfo($4);
+}
 */
 ASTExpTree* visit1Expr1Int(graph* g, PNode* expr) {
   TYPE_CHECK(expr, 1, 1, P_1EXPR1INT);
@@ -453,7 +449,8 @@ ASTExpTree* visit1Expr1Int(graph* g, PNode* expr) {
   return ret;
 }
 /*
-primop_1expr2int: E1I2OP expr ',' INT ',' INT ')' { $$ = newNode(P_1EXPR2INT, synlineno(), $1, 1, $2); $$->appendExtraInfo($4); $$->appendExtraInfo($6); }
+primop_1expr2int: E1I2OP expr ',' INT ',' INT ')' { $$ = newNode(P_1EXPR2INT, synlineno(), $1, 1, $2);
+$$->appendExtraInfo($4); $$->appendExtraInfo($6); }
 */
 ASTExpTree* visit1Expr2Int(graph* g, PNode* expr) {
   TYPE_CHECK(expr, 1, 1, P_1EXPR2INT);
@@ -470,17 +467,13 @@ ASTExpTree* visit1Expr2Int(graph* g, PNode* expr) {
   return ret;
 }
 
-
 /*
-expr: IntType width '(' ')'     { $$ = newNode(P_EXPR_INT_NOINIT, synlineno(), $1, 0); $$->setWidth($2); $$->setSign($1[0] == 'S');}
-    | IntType width '(' INT ')' { $$ = newNode(P_EXPR_INT_INIT, synlineno(), $1, 0); $$->setWidth($2); $$->setSign($1[0] == 'S'); $$->appendExtraInfo($4);}
-    | reference { $$ = $1; }
-    | Mux '(' expr ',' expr ',' expr ')' { $$ = newNode(P_EXPR_MUX, synlineno(), NULL, 3, $3, $5, $7); }
-    | Validif '(' expr ',' expr ')' { $$ = $5; }
-    | primop_2expr  { $$ = $1; }
-    | primop_1expr  { $$ = $1; }
-    | primop_1expr1int  { $$ = $1; }
-    | primop_1expr2int  { $$ = $1; }
+expr: IntType width '(' ')'     { $$ = newNode(P_EXPR_INT_NOINIT, synlineno(), $1, 0); $$->setWidth($2);
+$$->setSign($1[0] == 'S');} | IntType width '(' INT ')' { $$ = newNode(P_EXPR_INT_INIT, synlineno(), $1, 0);
+$$->setWidth($2); $$->setSign($1[0] == 'S'); $$->appendExtraInfo($4);} | reference { $$ = $1; } | Mux '(' expr ',' expr
+',' expr ')' { $$ = newNode(P_EXPR_MUX, synlineno(), NULL, 3, $3, $5, $7); } | Validif '(' expr ',' expr ')' { $$ = $5;
+} | primop_2expr  { $$ = $1; } | primop_1expr  { $$ = $1; } | primop_1expr1int  { $$ = $1; } | primop_1expr2int  { $$ =
+$1; }
     ;
 */
 ASTExpTree* visitExpr(graph* g, PNode* expr) {
@@ -507,36 +500,37 @@ void visitModule(graph* g, PNode* module) {
   // printf("visit module %s\n", module->name.c_str());
 
   PNode* ports = module->getChild(0);
-  for (int i = 0; i < ports->getChildNum(); i ++) {
+  for (int i = 0; i < ports->getChildNum(); i++) {
     TypeInfo* portInfo = visitPort(g, ports->getChild(i), P_MOD);
 
     for (auto entry : portInfo->members) {
       Node* node = entry.first;
       addSignal(node->name, node);
     }
-    for (AggrParentNode* aggr : portInfo->aggrParent) {
-      addAggr(aggr->name, aggr);
-    }
+    for (AggrParentNode* aggr : portInfo->aggrParent) { addAggr(aggr->name, aggr); }
   }
 
   visitStmts(g, module->getChild(1));
   // printf("leave module %s\n", module->name.c_str());
 }
 /*
-extmodule: Extmodule ALLID ':' info INDENT ports ext_defname params DEDENT  { $$ = newNode(P_EXTMOD, synlineno(), $4, $2, 1, $6); $$->appendChildList($8);}
+extmodule: Extmodule ALLID ':' info INDENT ports ext_defname params DEDENT  { $$ = newNode(P_EXTMOD, synlineno(), $4,
+$2, 1, $6); $$->appendChildList($8);}
 */
 void visitExtModule(graph* g, PNode* module) {
   TYPE_CHECK(module, 2, 2, P_EXTMOD);
 
-  if (strcmp(module->getExtra(0), CLOCK_GATE_NAME) == 0) { // ClockGate
+  if (strcmp(module->getExtra(0), CLOCK_GATE_NAME) == 0) {  // ClockGate
     PNode* ports = module->getChild(0);
     Assert(ports->getChildNum() == 4, "invalid childNum %d for clock gate", ports->getChildNum());
     Assert(strcmp(ports->getChild(0)->name, "TE") == 0 && strcmp(ports->getChild(1)->name, "E") == 0 &&
-           strcmp(ports->getChild(2)->name, "CK") == 0 && strcmp(ports->getChild(3)->name, "Q") == 0,
+               strcmp(ports->getChild(2)->name, "CK") == 0 && strcmp(ports->getChild(3)->name, "Q") == 0,
            "invalid clockgate ports");
     auto addGatePort = [&](std::string name, bool isClock) {
       Node* node = allocNode(NODE_OTHERS, prefixName(SEP_MODULE, name), module->lineno);
-      node->width = 1; node->sign = false; node->isClock = isClock;
+      node->width = 1;
+      node->sign = false;
+      node->isClock = isClock;
       addSignal(node->name, node);
       return node;
     };
@@ -544,7 +538,9 @@ void visitExtModule(graph* g, PNode* module) {
     Node* CK = addGatePort("CK", true);
     Node* E = addGatePort("E", false);
     Node* TE = addGatePort("TE", false);
-    TE->width = 1; TE->sign = false; TE->isClock = false;
+    TE->width = 1;
+    TE->sign = false;
+    TE->isClock = false;
     ENode* gateAnd = new ENode(OP_AND);
     ENode* gateOr = new ENode(OP_OR);
     gateOr->addChild(new ENode(E));
@@ -559,22 +555,21 @@ void visitExtModule(graph* g, PNode* module) {
     extNode->extraInfo = module->getExtra(0);
     addSignal(extNode->name, extNode);
     PNode* ports = module->getChild(0);
-    for (int i = 0; i < ports->getChildNum(); i ++) {
+    for (int i = 0; i < ports->getChildNum(); i++) {
       TypeInfo* portInfo = visitPort(g, ports->getChild(i), P_EXTMOD);
       for (auto entry : portInfo->members) {
         if (entry.first->isClock) {
           // Clock of the EXT module won't be connect, thus ignored
           entry.first->type = NODE_OTHERS;
-        } else extNode->add_member(entry.first);
+        } else
+          extNode->add_member(entry.first);
         addSignal(entry.first->name, entry.first);
       }
-      for (AggrParentNode* aggr : portInfo->aggrParent) {
-        addAggr(aggr->name, aggr);
-      }
+      for (AggrParentNode* aggr : portInfo->aggrParent) { addAggr(aggr->name, aggr); }
     }
     /* params */
     PNode* params = module->getChild(1);
-    for (int i = 0; i < params->getChildNum(); i ++) {
+    for (int i = 0; i < params->getChildNum(); i++) {
       PNode* param = params->getChild(i);
       extNode->params.push_back(std::make_pair(param->type == P_PARAM_INT, param->getExtra(0)));
     }
@@ -607,7 +602,6 @@ void visitExtModule(graph* g, PNode* module) {
       node->valTree = new ExpTree(outFuncENode, node);
     }
   }
-
 }
 
 /*
@@ -620,9 +614,7 @@ void visitWireDef(graph* g, PNode* wire) {
 
   TypeInfo* info = visitType(g, wire->getChild(0), NODE_OTHERS);
 
-  for (auto entry : info->members) {
-    addSignal(entry.first->name, entry.first);
-  }
+  for (auto entry : info->members) { addSignal(entry.first->name, entry.first); }
   for (AggrParentNode* aggr : info->aggrParent) addAggr(aggr->name, aggr);
   if (!info->isAggr()) {
     Node* node = allocNode(NODE_OTHERS, topPrefix(), wire->lineno);
@@ -634,8 +626,8 @@ void visitWireDef(graph* g, PNode* wire) {
 }
 
 /*
-statement: Reg ALLID ':' type ',' expr(1) RegWith INDENT RegReset '(' expr ',' expr ')' info DEDENT { $$ = newNode(P_REG_DEF, $4->lineno, $15, $2, 4, $4, $6, $11, $13); }
-expr(1) must be clock
+statement: Reg ALLID ':' type ',' expr(1) RegWith INDENT RegReset '(' expr ',' expr ')' info DEDENT { $$ =
+newNode(P_REG_DEF, $4->lineno, $15, $2, 4, $4, $6, $11, $13); } expr(1) must be clock
 */
 void visitRegDef(graph* g, PNode* reg, PNodeType type) {
   TYPE_CHECK(reg, 2, 4, P_REG_DEF, P_REG_RESET_DEF);
@@ -674,16 +666,16 @@ void visitRegDef(graph* g, PNode* reg, PNodeType type) {
   }
   // only src aggr nodes are in allAggr
   for (AggrParentNode* aggr : info->aggrParent) addAggr(aggr->name, aggr);
-  
+
   prefix_pop();
 
   if (type == P_REG_DEF) return;
-  
+
   ASTExpTree* resetCond = visitExpr(g, reg->getChild(2));
   ASTExpTree* resetVal = visitExpr(g, reg->getChild(3));
   Assert(!resetCond->isAggr(), "reg %s: reset cond can never be aggregate\n", reg->name);
   // all aggregate nodes share the same resetCond ExpRoot
-  for (size_t i = 0; i < info->members.size(); i ++) {
+  for (size_t i = 0; i < info->members.size(); i++) {
     Node* src = info->members[i].first;
     src->resetCond = new ExpTree(resetCond->getExpRoot(), src);
     if (info->isAggr())
@@ -719,7 +711,8 @@ static Node* allocAddrNode(graph* g, Node* port) {
   return addr_src;
 }
 
-static Node* visitChirrtlPort(graph* g, PNode* port, int width, int depth, bool sign, std::string suffix, Node* node, ENode* addr_enode, Node* clock_node) {
+static Node* visitChirrtlPort(graph* g, PNode* port, int width, int depth, bool sign, std::string suffix, Node* node,
+                              ENode* addr_enode, Node* clock_node) {
   assert(port->type == P_READ || port->type == P_WRITE || port->type == P_INFER || port->type == P_READWRITER);
   // Add prefix port name
   prefix_append(SEP_MODULE, port->name);
@@ -737,7 +730,8 @@ static Node* visitChirrtlPort(graph* g, PNode* port, int width, int depth, bool 
   } else if (port->type == P_READWRITER) {
     type = NODE_READWRITER;
     op = OP_READ_MEM;
-  } else TODO();
+  } else
+    TODO();
 
   Node* ret = allocNode(type, topPrefix() + suffix, port->lineno);
   ret->dimension = node->dimension;
@@ -752,12 +746,13 @@ static Node* visitChirrtlPort(graph* g, PNode* port, int width, int depth, bool 
 }
 
 static void visitChirrtlMemPort(graph* g, PNode* port) {
-  // If we are in the top module, 
+  // If we are in the top module,
   //    the memory name does not need to have the prefix added.
   ASTExpTree* addr = visitExpr(g, port->getChild(0));
   ENode* addr_enode = addr->getExpRoot();
   ASTExpTree* clock = visitExpr(g, port->getChild(1));
-  Assert(clock->getExpRoot()->getNode() && !clock->getExpRoot()->getNode()->isArray(), "unsupported clock in lineno %d", port->lineno);
+  Assert(clock->getExpRoot()->getNode() && !clock->getExpRoot()->getNode()->isArray(), "unsupported clock in lineno %d",
+         port->lineno);
   Node* clock_node = clock->getExpRoot()->getNode();
   std::string memName = prefixName(SEP_MODULE, port->getExtra(0));
 
@@ -803,9 +798,7 @@ static void visitChirrtlMemory(graph* g, PNode* mem) {
   int rlatency = isSeq;
   int wlatency = 1;
   std::string ruw = "undefined";
-  if (isSeq && mem->getExtraNum() > 0) {
-    ruw = mem->getExtra(0);
-  }
+  if (isSeq && mem->getExtraNum() > 0) { ruw = mem->getExtra(0); }
 
   moduleInstances.insert(topPrefix());
 
@@ -839,16 +832,15 @@ static void visitChirrtlMemory(graph* g, PNode* mem) {
 void visitInst(graph* g, PNode* inst) {
   TYPE_CHECK(inst, 0, 0, P_INST);
   Assert(inst->getExtraNum() >= 1 && moduleMap.find(inst->getExtra(0)) != moduleMap.end(),
-               "Module %s is not defined!\n", inst->getExtra(0));
+         "Module %s is not defined!\n", inst->getExtra(0));
   PNode* module = moduleMap[inst->getExtra(0)];
   prefix_append(SEP_MODULE, inst->name);
   moduleInstances.insert(topPrefix());
-  switch(module->type) {
+  switch (module->type) {
     case P_MOD: visitModule(g, module); break;
     case P_EXTMOD: visitExtModule(g, module); break;
     case P_INTMOD: TODO();
-    default:
-      Panic();
+    default: Panic();
   }
   prefix_pop();
 }
@@ -861,8 +853,8 @@ AggrParentNode* allocNodeFromAggr(graph* g, AggrParentNode* parent) {
     Node* member = entry.first;
     std::string name = replacePrefix(oldPrefix, topPrefix(), member->name);
     /* the type of parent can be registers, thus the node->type cannot set to member->type */
-    Node* node = member->dup(NODE_OTHERS, name); // SEP_AGGR is already in name
-  
+    Node* node = member->dup(NODE_OTHERS, name);  // SEP_AGGR is already in name
+
     addSignal(node->name, node);
     ret->addMember(node, entry.second);
   }
@@ -888,7 +880,7 @@ AggrParentNode* allocNodeFromAggr(graph* g, AggrParentNode* parent) {
 std::vector<int> ENode::getDim() {
   std::vector<int> dims;
   if (nodePtr) {
-    for (size_t i = getChildNum(); i < nodePtr->dimension.size(); i ++) dims.push_back(nodePtr->dimension[i]);
+    for (size_t i = getChildNum(); i < nodePtr->dimension.size(); i++) dims.push_back(nodePtr->dimension[i]);
     return dims;
   }
   switch (opType) {
@@ -897,8 +889,7 @@ std::vector<int> ENode::getDim() {
       if (getChild(1)) return getChild(1)->getDim();
       if (getChild(2)) return getChild(2)->getDim();
       break;
-    default:
-      break;
+    default: break;
   }
 
   return dims;
@@ -911,10 +902,10 @@ void visitNode(graph* g, PNode* node) {
   TYPE_CHECK(node, 1, 1, P_NODE);
   ASTExpTree* exp = visitExpr(g, node->getChild(0));
   prefix_append(SEP_MODULE, node->name);
-  if (exp->isAggr()) {// create all nodes in aggregate
+  if (exp->isAggr()) {  // create all nodes in aggregate
     AggrParentNode* aggrNode = allocNodeFromAggr(g, exp->getParent());
     Assert(aggrNode->size() == exp->getAggrNum(), "aggrMember num %d tree num %d", aggrNode->size(), exp->getAggrNum());
-    for (int i = 0; i < aggrNode->size(); i ++) {
+    for (int i = 0; i < aggrNode->size(); i++) {
       aggrNode->member[i].first->valTree = new ExpTree(exp->getAggr(i), aggrNode->member[i].first);
       aggrNode->member[i].first->dimension.clear();
       std::vector<int> dims = exp->getAggr(i)->getDim();
@@ -939,9 +930,10 @@ void visitConnect(graph* g, PNode* connect) {
   ASTExpTree* ref = visitReference(g, connect->getChild(0));
   ASTExpTree* exp = visitExpr(g, connect->getChild(1));
 
-  Assert(!(ref->isAggr() ^ exp->isAggr()) || exp->isInvalid(), "lineno %d type not match, ref aggr %d exp aggr %d", connect->getChild(0)->lineno, ref->isAggr(), exp->isAggr());
-  if(ref->isAggr() && exp->isInvalid()) {
-    for (int i = 0; i < ref->getAggrNum(); i ++) {
+  Assert(!(ref->isAggr() ^ exp->isAggr()) || exp->isInvalid(), "lineno %d type not match, ref aggr %d exp aggr %d",
+         connect->getChild(0)->lineno, ref->isAggr(), exp->isAggr());
+  if (ref->isAggr() && exp->isInvalid()) {
+    for (int i = 0; i < ref->getAggrNum(); i++) {
       if (ref->getFlip(i)) continue;
       Node* node = ref->getAggr(i)->getNode();
       ExpTree* valTree = new ExpTree(exp->getExpRoot()->dup(), ref->getAggr(i));
@@ -952,22 +944,27 @@ void visitConnect(graph* g, PNode* connect) {
           std::tie(beg, end) = ref->getAggr(i)->getIdx(node);
           if (beg < 0) TODO();
         }
-      } else if (!node->valTree) node->valTree = valTree;
+      } else if (!node->valTree)
+        node->valTree = valTree;
     }
   } else if (ref->isAggr()) {
-    for (int i = 0; i < ref->getAggrNum(); i ++) {
+    for (int i = 0; i < ref->getAggrNum(); i++) {
       if (ref->getFlip(i)) {
         Node* node = exp->getAggr(i)->getNode();
-        if (!node) TODO(); // like a <= mux(cond, b, c)
+        if (!node) TODO();  // like a <= mux(cond, b, c)
 
         ExpTree* valTree = new ExpTree(ref->getAggr(i), exp->getAggr(i));
-        if (node->isArray()) node->addArrayVal(valTree);
-        else node->valTree = valTree;
+        if (node->isArray())
+          node->addArrayVal(valTree);
+        else
+          node->valTree = valTree;
       } else {
         Node* node = ref->getAggr(i)->getNode();
         ExpTree* valTree = new ExpTree(exp->getAggr(i), ref->getAggr(i));
-        if (node->isArray()) node->addArrayVal(valTree);
-        else node->valTree = valTree;
+        if (node->isArray())
+          node->addArrayVal(valTree);
+        else
+          node->valTree = valTree;
       }
     }
   } else {
@@ -990,40 +987,44 @@ void visitPartialConnect(graph* g, PNode* connect) {
   TYPE_CHECK(connect, 2, 2, P_PAR_CONNECT);
   ASTExpTree* ref = visitReference(g, connect->getChild(0));
   ASTExpTree* exp = visitExpr(g, connect->getChild(1));
-  Assert(ref->isAggr() && exp->isAggr(), "lineno %d type not match, ref aggr %d exp aggr %d", connect->getChild(0)->lineno, ref->isAggr(), exp->isAggr());
+  Assert(ref->isAggr() && exp->isAggr(), "lineno %d type not match, ref aggr %d exp aggr %d",
+         connect->getChild(0)->lineno, ref->isAggr(), exp->isAggr());
 
   std::map<std::string, std::pair<ENode*, bool>> refName;
-  for (int i = 0; i < ref->getAggrNum(); i ++) {
+  for (int i = 0; i < ref->getAggrNum(); i++) {
     std::string lastName = lastField(ref->getAggr(i)->getNode()->name);
-    Assert (refName.find(lastName) == refName.end(), "line %d : %s duplicated", connect->lineno, lastName.c_str());
+    Assert(refName.find(lastName) == refName.end(), "line %d : %s duplicated", connect->lineno, lastName.c_str());
     refName[lastName] = std::make_pair(ref->getAggr(i), ref->getFlip(i));
   }
   std::map<std::string, ENode*> expName;
-  for (int i = 0; i < exp->getAggrNum(); i ++) {
-    if (!exp->getAggr(i)->getNode()) TODO(); // like a <- mux(cond, b, c)
+  for (int i = 0; i < exp->getAggrNum(); i++) {
+    if (!exp->getAggr(i)->getNode()) TODO();  // like a <- mux(cond, b, c)
     std::string lastName = lastField(exp->getAggr(i)->getNode()->name);
-    Assert (expName.find(lastName) == expName.end(), "line %d : %s duplicated", connect->lineno, lastName.c_str());
+    Assert(expName.find(lastName) == expName.end(), "line %d : %s duplicated", connect->lineno, lastName.c_str());
     expName[lastName] = exp->getAggr(i);
   }
   for (auto entry : refName) {
     if (expName.find(entry.first) == expName.end()) continue;
     ENode* refENode = entry.second.first;
     ENode* expENode = expName[entry.first];
-    if (entry.second.second) { // isFlip
+    if (entry.second.second) {  // isFlip
       ExpTree* valTree = new ExpTree(refENode, expENode);
       Node* expNode = expENode->getNode();
-      if(!expNode) TODO();
-      if (expNode->isArray()) expNode->addArrayVal(valTree);
-      else expNode->valTree = valTree;
+      if (!expNode) TODO();
+      if (expNode->isArray())
+        expNode->addArrayVal(valTree);
+      else
+        expNode->valTree = valTree;
     } else {
       ExpTree* valTree = new ExpTree(expENode, refENode);
       Node* refNode = refENode->getNode();
-      if(!refNode) TODO();
-      if (refNode->isArray()) refNode->addArrayVal(valTree);
-      else refNode->valTree = valTree;
+      if (!refNode) TODO();
+      if (refNode->isArray())
+        refNode->addArrayVal(valTree);
+      else
+        refNode->valTree = valTree;
     }
   }
-
 }
 
 bool matchWhen(ENode* enode, int depth) {
@@ -1041,7 +1042,7 @@ std::pair<ENode*, int> getDeepestWhen(ExpTree* valTree, int depth) {
   ENode* whenNode = nullptr;
   int deep = depth;
 
-  for (size_t i = depth; i < whenTrace.size(); i ++) {
+  for (size_t i = depth; i < whenTrace.size(); i++) {
     if (checkNode && matchWhen(checkNode, i)) {
       whenNode = checkNode;
       deep = i + 1;
@@ -1079,9 +1080,9 @@ std::pair<ExpTree*, ENode*> growWhenTrace(Node* node, ExpTree* valTree, size_t d
     return std::make_pair(retTree, getWhenEnode(retTree, depth));
   }
 
-  ENode* oldRoot = maxDepth == depth ?
-                          (valTree ? valTree->getRoot() : nullptr)
-                        : (whenTrace[maxDepth-1].first ? oldParent->getChild(1) : oldParent->getChild(2));
+  ENode* oldRoot = maxDepth == depth
+                       ? (valTree ? valTree->getRoot() : nullptr)
+                       : (whenTrace[maxDepth - 1].first ? oldParent->getChild(1) : oldParent->getChild(2));
   ENode* childRoot = nullptr;
   if (oldRoot) {
     /* e.g. a <= 0
@@ -1093,10 +1094,10 @@ std::pair<ExpTree*, ENode*> growWhenTrace(Node* node, ExpTree* valTree, size_t d
       oldRoot = nullptr;
     }
   }
-  ENode* newRoot = nullptr; // latest whenNode
+  ENode* newRoot = nullptr;  // latest whenNode
   ENode* retENode = oldParent;
-  for (size_t depth = whenTrace.size() - 1; depth >= maxDepth ; depth --) {
-    ENode* whenNode = new ENode(OP_WHEN); // return the deepest whenNode
+  for (size_t depth = whenTrace.size() - 1; depth >= maxDepth; depth--) {
+    ENode* whenNode = new ENode(OP_WHEN);  // return the deepest whenNode
     if (depth == whenTrace.size() - 1) retENode = whenNode;
     ENode* condNode = new ENode(whenTrace[depth].second);
     childRoot = childRoot ? childRoot->dup() : childRoot;
@@ -1113,11 +1114,13 @@ std::pair<ExpTree*, ENode*> growWhenTrace(Node* node, ExpTree* valTree, size_t d
     if (depth == 0) break;
   }
   if (!oldRoot) {
-    if (maxDepth == depth) { // depth: depth the node defined; maxDepth: deepest when that matches valTree
-      if (valTree) valTree->setRoot(newRoot);
-      else valTree = new ExpTree(newRoot);
+    if (maxDepth == depth) {  // depth: depth the node defined; maxDepth: deepest when that matches valTree
+      if (valTree)
+        valTree->setRoot(newRoot);
+      else
+        valTree = new ExpTree(newRoot);
     } else {
-      oldParent->setChild(whenTrace[maxDepth-1].first ? 1 : 2, newRoot);
+      oldParent->setChild(whenTrace[maxDepth - 1].first ? 1 : 2, newRoot);
     }
   } else {
     if (maxDepth == depth) {
@@ -1125,7 +1128,7 @@ std::pair<ExpTree*, ENode*> growWhenTrace(Node* node, ExpTree* valTree, size_t d
       valTree = new ExpTree(newRoot);
     } else {
       node->assignTree.push_back(valTree->dup());
-      oldParent->setChild(whenTrace[maxDepth-1].first ? 1 : 2, newRoot);
+      oldParent->setChild(whenTrace[maxDepth - 1].first ? 1 : 2, newRoot);
     }
   }
   return std::make_pair(valTree, retENode);
@@ -1146,7 +1149,8 @@ void whenConnect(graph* g, Node* node, ENode* lvalue, ENode* rvalue, PNode* conn
   }
   ExpTree* valTree = nullptr;
   ENode* whenNode;
-  size_t connectDepth = (node->type == NODE_WRITER || node->type == NODE_INFER || node->type == NODE_READWRITER) ? 0 : node->whenDepth;
+  size_t connectDepth =
+      (node->type == NODE_WRITER || node->type == NODE_INFER || node->type == NODE_READWRITER) ? 0 : node->whenDepth;
   if (node->isArray()) {
     std::tie(valTree, whenNode) = growWhenTrace(node, nullptr, connectDepth);
   } else {
@@ -1160,10 +1164,14 @@ void whenConnect(graph* g, Node* node, ENode* lvalue, ENode* rvalue, PNode* conn
     rvalue = writeENode;
     node->set_writer();
   }
-  if (whenNode) whenNode->setChild(whenTrace.back().first ? 1 : 2, rvalue);
-  else valTree->setRoot(rvalue);
-  if (node->isArray()) node->addArrayVal(valTree);
-  else node->valTree = valTree;
+  if (whenNode)
+    whenNode->setChild(whenTrace.back().first ? 1 : 2, rvalue);
+  else
+    valTree->setRoot(rvalue);
+  if (node->isArray())
+    node->addArrayVal(valTree);
+  else
+    node->valTree = valTree;
 }
 
 /*
@@ -1194,13 +1202,14 @@ void visitWhenConnect(graph* g, PNode* connect) {
   }
 }
 /*
-  | Printf '(' expr ',' expr ',' String exprs ')' ':' ALLID info { $$ = newNode(P_PRINTF, synlineno(), $12, $11, 3, $3, $5, $8); $$->appendExtraInfo($7); }
-  | Printf '(' expr ',' expr ',' String exprs ')' info    { $$ = newNode(P_PRINTF, synlineno(), $10, NULL, 3, $3, $5, $8); $$->appendExtraInfo($7); }
+  | Printf '(' expr ',' expr ',' String exprs ')' ':' ALLID info { $$ = newNode(P_PRINTF, synlineno(), $12, $11, 3, $3,
+  $5, $8); $$->appendExtraInfo($7); } | Printf '(' expr ',' expr ',' String exprs ')' info    { $$ = newNode(P_PRINTF,
+  synlineno(), $10, NULL, 3, $3, $5, $8); $$->appendExtraInfo($7); }
 */
 void visitWhenPrintf(graph* g, PNode* print) {
   TYPE_CHECK(print, 3, 3, P_PRINTF);
   Node* n = allocNode(NODE_SPECIAL, prefixName(SEP_MODULE, "PRINTF_" + std::to_string(print->lineno)), print->lineno);
-  ASTExpTree* exp = visitExpr(g, print->getChild(1)); // cond
+  ASTExpTree* exp = visitExpr(g, print->getChild(1));  // cond
 
   ENode* expRoot = exp->getExpRoot();
 
@@ -1211,7 +1220,7 @@ void visitWhenPrintf(graph* g, PNode* print) {
   ENode* printENode = new ENode(OP_PRINTF);
   printENode->strVal = print->getExtra(0);
   PNode* exprs = print->getChild(2);
-  for (int i = 0; i < exprs->getChildNum(); i ++) {
+  for (int i = 0; i < exprs->getChildNum(); i++) {
     ASTExpTree* val = visitExpr(g, exprs->getChild(i));
     printENode->addChild(val->getExpRoot());
   }
@@ -1238,13 +1247,13 @@ void visitWhenAssert(graph* g, PNode* ass) {
   ASTExpTree* en = visitExpr(g, ass->getChild(2));
 
   ENode* enRoot = en->getExpRoot();
-  for (size_t i = 0; i < whenTrace.size(); i ++) { // Prepend the when tree to the predicate
+  for (size_t i = 0; i < whenTrace.size(); i++) {  // Prepend the when tree to the predicate
     ENode* andNode = new ENode(OP_AND);
     andNode->addChild(enRoot);
     ENode* condNode = new ENode(whenTrace[i].second);
     if (whenTrace[i].first) {
       andNode->addChild(condNode);
-    } else { // Add a NOT to the when if we are on the false branch
+    } else {  // Add a NOT to the when if we are on the false branch
       ENode* notNode = new ENode(OP_NOT);
       notNode->addChild(condNode);
       andNode->addChild(notNode);
@@ -1257,10 +1266,10 @@ void visitWhenAssert(graph* g, PNode* ass) {
 
   enode->addChild(pred->getExpRoot());
   enode->addChild(enRoot);
-  
+
   if (ass->getChildNum() > 3) {
     PNode* exprs = ass->getChild(3);
-    for (int i = 0; i < exprs->getChildNum(); i++){
+    for (int i = 0; i < exprs->getChildNum(); i++) {
       ASTExpTree* val = visitExpr(g, exprs->getChild(i));
       enode->addChild(val->getExpRoot());
     }
@@ -1279,7 +1288,7 @@ void visitWhenStop(graph* g, PNode* stop) {
   ASTExpTree* exp = visitExpr(g, stop->getChild(1));
 
   ENode* cond = exp->getExpRoot();
-  for (size_t i = 0; i < whenTrace.size(); i ++) {
+  for (size_t i = 0; i < whenTrace.size(); i++) {
     ENode* andNode = new ENode(OP_AND);
     andNode->addChild(cond);
     ENode* condNode = new ENode(whenTrace[i].second);
@@ -1305,7 +1314,7 @@ void visitWhenStop(graph* g, PNode* stop) {
 /* return the lvalue node */
 void visitWhenStmt(graph* g, PNode* stmt) {
   switch (stmt->type) {
-    case P_NODE: visitNode(g, stmt); break; // local nodes
+    case P_NODE: visitNode(g, stmt); break;  // local nodes
     case P_CONNECT: visitWhenConnect(g, stmt); break;
     case P_WHEN: visitWhen(g, stmt); break;
     case P_WIRE_DEF: visitWireDef(g, stmt); break;
@@ -1315,23 +1324,22 @@ void visitWhenStmt(graph* g, PNode* stmt) {
     case P_INST: visitInst(g, stmt); break;
     case P_REG_DEF: visitRegDef(g, stmt, P_REG_DEF); break;
     case P_REG_RESET_DEF: visitRegDef(g, stmt, P_REG_RESET_DEF); break;
-    case P_READ :
-    case P_WRITE :
+    case P_READ:
+    case P_WRITE:
     case P_READWRITER:
-    case P_INFER : visitChirrtlMemPort(g, stmt); break;
+    case P_INFER: visitChirrtlMemPort(g, stmt); break;
     case P_STATEMENTS: visitWhenStmts(g, stmt); break;
     default: printf("Invalid type %d %d\n", stmt->type, stmt->lineno); Panic();
   }
 }
 void visitWhenStmts(graph* g, PNode* stmts) {
   TYPE_CHECK(stmts, 0, INT32_MAX, P_STATEMENTS);
-  for (int i = 0; i < stmts->getChildNum(); i ++) {
-    visitWhenStmt(g, stmts->getChild(i));
-  }
+  for (int i = 0; i < stmts->getChildNum(); i++) { visitWhenStmt(g, stmts->getChild(i)); }
 }
 
 Node* allocCondNode(ASTExpTree* condExp, PNode* when) {
-  Node* cond = allocNode(NODE_OTHERS, prefixName(SEP_MODULE, "WHEN_COND_" + std::to_string(when->lineno)), when->lineno);
+  Node* cond =
+      allocNode(NODE_OTHERS, prefixName(SEP_MODULE, "WHEN_COND_" + std::to_string(when->lineno)), when->lineno);
   cond->valTree = new ExpTree(condExp->getExpRoot(), cond);
   addSignal(cond->name, cond);
   return cond;
@@ -1347,17 +1355,17 @@ void visitWhen(graph* g, PNode* when) {
   // allocWhenId(when); distinguish when through condNode rather than id
   whenTrace.push_back(std::make_pair(true, condNode));
   visitWhenStmts(g, when->getChild(1));
-  
+
   whenTrace.back().first = false;
   visitWhenStmts(g, when->getChild(2));
-  
-  whenTrace.pop_back();
 
+  whenTrace.pop_back();
 }
 
 /*
-  | Printf '(' expr ',' expr ',' String exprs ')' ':' ALLID info { $$ = newNode(P_PRINTF, synlineno(), $12, $11, 3, $3, $5, $8); $$->appendExtraInfo($7); }
-  | Printf '(' expr ',' expr ',' String exprs ')' info    { $$ = newNode(P_PRINTF, synlineno(), $10, NULL, 3, $3, $5, $8); $$->appendExtraInfo($7); }
+  | Printf '(' expr ',' expr ',' String exprs ')' ':' ALLID info { $$ = newNode(P_PRINTF, synlineno(), $12, $11, 3, $3,
+  $5, $8); $$->appendExtraInfo($7); } | Printf '(' expr ',' expr ',' String exprs ')' info    { $$ = newNode(P_PRINTF,
+  synlineno(), $10, NULL, 3, $3, $5, $8); $$->appendExtraInfo($7); }
 */
 void visitPrintf(graph* g, PNode* print) {
   TYPE_CHECK(print, 3, 3, P_PRINTF);
@@ -1368,7 +1376,7 @@ void visitPrintf(graph* g, PNode* print) {
   enode->strVal = print->getExtra(0);
 
   PNode* exprs = print->getChild(2);
-  for (int i = 0; i < exprs->getChildNum(); i ++) {
+  for (int i = 0; i < exprs->getChildNum(); i++) {
     ASTExpTree* val = visitExpr(g, exprs->getChild(i));
     enode->addChild(val->getExpRoot());
   }
@@ -1383,8 +1391,9 @@ void visitPrintf(graph* g, PNode* print) {
   g->specialNodes.push_back(n);
 }
 /*
-  | Stop '(' expr ',' expr ',' INT ')' info   { $$ = newNode(P_STOP, synlineno(), $9, NULL, 2, $3, $5); $$->appendExtraInfo($7); }
-  | Stop '(' expr ',' expr ',' INT ')' ':' ALLID info   { $$ = newNode(P_STOP, synlineno(), $11, $10, 2, $3, $5); $$->appendExtraInfo($7); }
+  | Stop '(' expr ',' expr ',' INT ')' info   { $$ = newNode(P_STOP, synlineno(), $9, NULL, 2, $3, $5);
+  $$->appendExtraInfo($7); } | Stop '(' expr ',' expr ',' INT ')' ':' ALLID info   { $$ = newNode(P_STOP, synlineno(),
+  $11, $10, 2, $3, $5); $$->appendExtraInfo($7); }
 */
 void visitStop(graph* g, PNode* stop) {
   TYPE_CHECK(stop, 2, 2, P_STOP);
@@ -1402,8 +1411,9 @@ void visitStop(graph* g, PNode* stop) {
 }
 
 /*
-    | Assert '(' expr ',' expr ',' expr ',' String ')' ':' ALLID info { $$ = newNode(P_ASSERT, synlineno(), $13, $12, 3, $3, $5, $7); $$->appendExtraInfo($9); }
-    | Assert '(' expr ',' expr ',' expr ',' String ')' info { $$ = newNode(P_ASSERT, synlineno(), $11, NULL, 3, $3, $5, $7); $$->appendExtraInfo($9); }
+    | Assert '(' expr ',' expr ',' expr ',' String ')' ':' ALLID info { $$ = newNode(P_ASSERT, synlineno(), $13, $12, 3,
+   $3, $5, $7); $$->appendExtraInfo($9); } | Assert '(' expr ',' expr ',' expr ',' String ')' info { $$ =
+   newNode(P_ASSERT, synlineno(), $11, NULL, 3, $3, $5, $7); $$->appendExtraInfo($9); }
 */
 void visitAssert(graph* g, PNode* ass) {
   TYPE_CHECK(ass, 3, 4, P_ASSERT);
@@ -1421,7 +1431,7 @@ void visitAssert(graph* g, PNode* ass) {
 
   if (ass->getChildNum() > 3) {
     PNode* exprs = ass->getChild(3);
-    for (int i = 0; i < exprs->getChildNum(); i++){
+    for (int i = 0; i < exprs->getChildNum(); i++) {
       ASTExpTree* val = visitExpr(g, exprs->getChild(i));
       enode->addChild(val->getExpRoot());
     }
@@ -1435,7 +1445,8 @@ void visitAssert(graph* g, PNode* ass) {
 void saveWhenTree() {
   for (Node* node : stmtsNodes) {
     if (node->valTree) {
-      if (!node->isArray() && node->assignTree.size() > 0 && countEmptyWhen(node->valTree) == 1) { // TODO: check if countEmptyWhen = 0
+      if (!node->isArray() && node->assignTree.size() > 0 &&
+          countEmptyWhen(node->valTree) == 1) {  // TODO: check if countEmptyWhen = 0
         fillEmptyWhen(node->valTree, node->assignTree.back()->getRoot());
         node->assignTree.back() = node->valTree;
         node->valTree = nullptr;
@@ -1451,21 +1462,21 @@ void saveWhenTree() {
 
 /*
 statement: Wire ALLID ':' type info    { $$ = newNode(P_WIRE_DEF, $4->lineno, $5, $2, 1, $4); }
-    | Reg ALLID ':' type ',' expr RegWith INDENT RegReset '(' expr ',' expr ')' info DEDENT { $$ = newNode(P_REG_DEF, $4->lineno, $15, $2, 4, $4, $6, $11, $13); }
-    | memory    { $$ = $1;}
-    | Inst ALLID Of ALLID info    { $$ = newNode(P_INST, synlineno(), $5, $2, 0); $$->appendExtraInfo($4); }
-    | Node ALLID '=' expr info { $$ = newNode(P_NODE, synlineno(), $5, $2, 1, $4); }
-    | reference "<=" expr info  { $$ = newNode(P_CONNECT, $1->lineno, $4, NULL, 2, $1, $3); }
+    | Reg ALLID ':' type ',' expr RegWith INDENT RegReset '(' expr ',' expr ')' info DEDENT { $$ = newNode(P_REG_DEF,
+$4->lineno, $15, $2, 4, $4, $6, $11, $13); } | memory    { $$ = $1;} | Inst ALLID Of ALLID info    { $$ =
+newNode(P_INST, synlineno(), $5, $2, 0); $$->appendExtraInfo($4); } | Node ALLID '=' expr info { $$ = newNode(P_NODE,
+synlineno(), $5, $2, 1, $4); } | reference "<=" expr info  { $$ = newNode(P_CONNECT, $1->lineno, $4, NULL, 2, $1, $3); }
     | reference "<-" expr info  { TODO(); }
     | reference Is Invalid info { $$ = NULL; }
     | Attach '(' references ')' info { TODO(); }
-    | When expr ':' info INDENT statements DEDENT when_else   { $$ = newNode(P_WHEN, $2->lineno, $4, NULL, 3, $2, $6, $8); }
-    | Stop '(' expr ',' expr ',' INT ')' info   { TODO(); }
-    | Printf '(' expr ',' expr ',' String exprs ')' ':' ALLID info { $$ = newNode(P_PRINTF, synlineno(), $12, $11, 3, $3, $5, $8); $$->appendExtraInfo($7); }
-    | Printf '(' expr ',' expr ',' String exprs ')' info    { $$ = newNode(P_PRINTF, synlineno(), $10, NULL, 3, $3, $5, $8); $$->appendExtraInfo($7); }
-    | Assert '(' expr ',' expr ',' expr ',' String ')' ':' ALLID info { $$ = newNode(P_ASSERT, synlineno(), $13, $12, 3, $3, $5, $7); $$->appendExtraInfo($9); }
-    | Assert '(' expr ',' expr ',' expr ',' String ')' info { $$ = newNode(P_ASSERT, synlineno(), $11, NULL, 3, $3, $5, $7); $$->appendExtraInfo($9); }
-    | Skip info { $$ = NULL; }
+    | When expr ':' info INDENT statements DEDENT when_else   { $$ = newNode(P_WHEN, $2->lineno, $4, NULL, 3, $2, $6,
+$8); } | Stop '(' expr ',' expr ',' INT ')' info   { TODO(); } | Printf '(' expr ',' expr ',' String exprs ')' ':' ALLID
+info { $$ = newNode(P_PRINTF, synlineno(), $12, $11, 3, $3, $5, $8); $$->appendExtraInfo($7); } | Printf '(' expr ','
+expr ',' String exprs ')' info    { $$ = newNode(P_PRINTF, synlineno(), $10, NULL, 3, $3, $5, $8);
+$$->appendExtraInfo($7); } | Assert '(' expr ',' expr ',' expr ',' String ')' ':' ALLID info { $$ = newNode(P_ASSERT,
+synlineno(), $13, $12, 3, $3, $5, $7); $$->appendExtraInfo($9); } | Assert '(' expr ',' expr ',' expr ',' String ')'
+info { $$ = newNode(P_ASSERT, synlineno(), $11, NULL, 3, $3, $5, $7); $$->appendExtraInfo($9); } | Skip info { $$ =
+NULL; }
 */
 void visitStmt(graph* g, PNode* stmt) {
   stmtsNodes.clear();
@@ -1474,7 +1485,7 @@ void visitStmt(graph* g, PNode* stmt) {
     case P_REG_DEF: visitRegDef(g, stmt, P_REG_DEF); break;
     case P_REG_RESET_DEF: visitRegDef(g, stmt, P_REG_RESET_DEF); break;
     case P_INST: visitInst(g, stmt); break;
-    case P_SEQ_MEMORY : visitChirrtlMemory(g, stmt); break;
+    case P_SEQ_MEMORY: visitChirrtlMemory(g, stmt); break;
     case P_COMB_MEMORY: visitChirrtlMemory(g, stmt); break;
     case P_READ:
     case P_WRITE:
@@ -1490,9 +1501,7 @@ void visitStmt(graph* g, PNode* stmt) {
     case P_ASSERT: visitAssert(g, stmt); break;
     case P_STOP: visitStop(g, stmt); break;
     case P_STATEMENTS: visitStmts(g, stmt); break;
-    default:
-      printf("invalid stmt type %d in lineno %d\n", stmt->type, stmt->lineno);
-      Panic();
+    default: printf("invalid stmt type %d in lineno %d\n", stmt->type, stmt->lineno); Panic();
   }
 }
 
@@ -1502,9 +1511,7 @@ statements: { $$ = new PNode(P_STATEMENTS, synlineno()); }
 */
 void visitStmts(graph* g, PNode* stmts) {
   TYPE_CHECK(stmts, 0, INT32_MAX, P_STATEMENTS);
-  for (int i = 0; i < stmts->getChildNum(); i ++) {
-    visitStmt(g, stmts->getChild(i));
-  }
+  for (int i = 0; i < stmts->getChildNum(); i++) { visitStmt(g, stmts->getChild(i)); }
 }
 
 /*
@@ -1535,18 +1542,17 @@ void updatePrevNext(Node* n) {
     case NODE_EXT:
       n->updateConnect();
       break;
-/* should not exists in allSignals */
+      /* should not exists in allSignals */
     // case NODE_L1_RDATA:
     case NODE_MEMORY:
     case NODE_INVALID:
     default: Panic();
-
   }
 }
 
 #if RW_COND_READ
 static ExpTree* allocRWcond(graph* g, Node* node) {
-  Assert(node->assignTree.size()!=0, "no writer for %s", node->name.c_str());
+  Assert(node->assignTree.size() != 0, "no writer for %s", node->name.c_str());
 
   ENode* writeRoot = node->assignTree.back()->getRoot();
   ENode* cond = new ENode(OP_AND);
@@ -1569,13 +1575,13 @@ static ExpTree* allocRWcond(graph* g, Node* node) {
   cond_src->bindReg(cond_dst);
   cond_src->clock = cond_dst->clock = node->clock;
   cond_src->valTree = new ExpTree(cond, cond_src);
-  ENode* resetCond = allocIntEnode(1,"0");
+  ENode* resetCond = allocIntEnode(1, "0");
   cond_src->resetCond = new ExpTree(resetCond, cond_src);
   cond_src->resetVal = new ExpTree(new ENode(cond_src), cond_src);
   ENode* whenNode = new ENode(OP_WHEN);
   whenNode->addChild(new ENode(cond_src));
   whenNode->addChild(node->memTree->getRoot());
-  whenNode->addChild(allocIntEnode(1,"0"));
+  whenNode->addChild(allocIntEnode(1, "0"));
   ExpTree* newTree = new ExpTree(whenNode, new ENode(node));
   return newTree;
 }
@@ -1598,8 +1604,8 @@ graph* AST2Graph(PNode* root) {
   Assert(topModule, "Top module can not be NULL\n");
   visitTopModule(g, topModule);
 
-/* infer memory port (NODE_INFER) */
-  for (auto it = allSignals.begin(); it != allSignals.end(); it ++) {
+  /* infer memory port (NODE_INFER) */
+  for (auto it = allSignals.begin(); it != allSignals.end(); it++) {
     Node* node = it->second;
     if (node->type == NODE_INFER || node->type == NODE_READER) {
       if (node->parent->rlatency == 1) {
@@ -1622,10 +1628,10 @@ graph* AST2Graph(PNode* root) {
         node->memTree->getRoot()->setChild(0, new ENode(addrReg));
         newTree = allocRWcond(g, node);
       } else {
-        Assert(node->assignTree.size()!=0, "no writen fon %s", node->name.c_str());
+        Assert(node->assignTree.size() != 0, "no writen fon %s", node->name.c_str());
         ENode* writeRoot = node->assignTree.back()->getRoot();
         ENode* cond = new ENode(OP_AND);
-        Assert(writeRoot->opType == OP_WHEN,"invalid writer fon %s", node->name.c_str());
+        Assert(writeRoot->opType == OP_WHEN, "invalid writer fon %s", node->name.c_str());
         cond->addChild(writeRoot->getChild(0)->dup());
         writeRoot = writeRoot->getChild(1);
         Assert(writeRoot && writeRoot->opType == OP_WHEN, "invalid writer fon %s", node->name.c_str());
@@ -1636,7 +1642,7 @@ graph* AST2Graph(PNode* root) {
         whenNode->addChild(cond);
         whenNode->addChild(node->memTree->getRoot());
         whenNode->addChild(allocIntEnode(1, "0"));
-        newTree =new ExpTree(whenNode, new ENode(node));
+        newTree = new ExpTree(whenNode, new ENode(node));
       }
 
       if (node->parent->extraInfo == "new") {
@@ -1675,27 +1681,19 @@ graph* AST2Graph(PNode* root) {
   }
   g->clockOptimize(allSignals);
 
-  for (auto it = allSignals.begin(); it != allSignals.end(); it ++) {
-    it->second->invalidArrayOptimize();
-  }
-  for (auto it = allSignals.begin(); it != allSignals.end(); it ++) {
+  for (auto it = allSignals.begin(); it != allSignals.end(); it++) { it->second->invalidArrayOptimize(); }
+  for (auto it = allSignals.begin(); it != allSignals.end(); it++) {
     updatePrevNext(it->second);
     if (it->second->type == NODE_REG_SRC) it->second->updateDep();
   }
 
-  for (auto it = allSignals.begin(); it != allSignals.end(); it ++) {
-    it->second->constructSuperNode();
-  }
+  for (auto it = allSignals.begin(); it != allSignals.end(); it++) { it->second->constructSuperNode(); }
   /* must be called after constructSuperNode all finished */
-  for (auto it = allSignals.begin(); it != allSignals.end(); it ++) {
-    it->second->constructSuperConnect();
-  }
+  for (auto it = allSignals.begin(); it != allSignals.end(); it++) { it->second->constructSuperConnect(); }
   /* find all sources: regsrc, memory rdata, input, constant node */
   for (Node* reg : g->regsrc) {
-    if (reg->prev.size() == 0)
-      g->supersrc.push_back(reg->super);
-    if (reg->getDst()->prev.size() == 0)
-      g->supersrc.push_back(reg->getDst()->super);
+    if (reg->prev.size() == 0) g->supersrc.push_back(reg->super);
+    if (reg->getDst()->prev.size() == 0) g->supersrc.push_back(reg->getDst()->super);
   }
 
   for (Node* input : g->input) {
@@ -1704,19 +1702,20 @@ graph* AST2Graph(PNode* root) {
     input->assignTree.clear();
   }
   for (auto it : allSignals) {
-    if ((it.second->type == NODE_OTHERS || it.second->type == NODE_READER || it.second->type == NODE_WRITER || it.second->type == NODE_READWRITER ||
-        it.second->type == NODE_SPECIAL || it.second->type == NODE_EXT || it.second->type == NODE_EXT_IN || it.second->type == NODE_OUT)
-        && it.second->super->prev.size() == 0) {
+    if ((it.second->type == NODE_OTHERS || it.second->type == NODE_READER || it.second->type == NODE_WRITER ||
+         it.second->type == NODE_READWRITER || it.second->type == NODE_SPECIAL || it.second->type == NODE_EXT ||
+         it.second->type == NODE_EXT_IN || it.second->type == NODE_OUT) &&
+        it.second->super->prev.size() == 0) {
       g->supersrc.push_back(it.second->super);
     }
     if (it.second->isArray()) {
       for (ExpTree* tree : it.second->assignTree) {
-        if(tree->isConstant()) g->halfConstantArray.insert(it.second);
+        if (tree->isConstant()) g->halfConstantArray.insert(it.second);
       }
     }
   }
 #ifdef ORDERED_TOPO_SORT
-  std::sort(g->supersrc.begin(), g->supersrc.end(), [](SuperNode* a, SuperNode* b) {return a->id < b->id;});
+  std::sort(g->supersrc.begin(), g->supersrc.end(), [](SuperNode* a, SuperNode* b) { return a->id < b->id; });
 #endif
   moduleMap.clear();
   return g;
@@ -1725,20 +1724,18 @@ graph* AST2Graph(PNode* root) {
 bool ExpTree::isConstant() {
   std::stack<ENode*> s;
   s.push(getRoot());
-  while(!s.empty()) {
+  while (!s.empty()) {
     ENode* top = s.top();
     s.pop();
     if (top->getNode()) return false;
     for (ENode* childENode : top->child) {
-      if(childENode) s.push(childENode);
+      if (childENode) s.push(childENode);
     }
   }
   return true;
 }
 
-bool nameExist(std::string str) {
-  return allSignals.find(str) != allSignals.end();
-}
+bool nameExist(std::string str) { return allSignals.find(str) != allSignals.end(); }
 
 void changeName(std::string oldName, std::string newName) {
   Assert(allSignals.find(oldName) != allSignals.end(), "signal %s not found", oldName.c_str());
@@ -1748,19 +1745,21 @@ void changeName(std::string oldName, std::string newName) {
 }
 
 void writer2Reg(ExpTree* tree) {
-  std::stack<std::tuple<ENode*, ENode*, int>>s;
+  std::stack<std::tuple<ENode*, ENode*, int>> s;
   s.push(std::make_tuple(tree->getRoot(), nullptr, 0));
   while (!s.empty()) {
-    ENode* top, *parent;
+    ENode *top, *parent;
     int idx;
     std::tie(top, parent, idx) = s.top();
     s.pop();
     if (top->opType == OP_WRITE_MEM) {
       ENode* newChild = top->getChild(1);
-      if (parent) parent->setChild(idx, newChild);
-      else tree->setRoot(newChild);
+      if (parent)
+        parent->setChild(idx, newChild);
+      else
+        tree->setRoot(newChild);
     } else {
-      for (size_t i = 0; i < top->getChildNum(); i ++) {
+      for (size_t i = 0; i < top->getChildNum(); i++) {
         if (top->getChild(i)) s.push(std::make_tuple(top->getChild(i), top, i));
       }
     }
@@ -1778,15 +1777,14 @@ void ExpTree::removeDummyDim(std::map<Node*, std::vector<int>>& arrayMap, std::s
     visited.insert(top);
     if (top->getNode() && arrayMap.find(top->getNode()) != arrayMap.end()) {
       std::vector<ENode*> childENode;
-      for (size_t i = 0; i < arrayMap[top->getNode()].size(); i ++) {
+      for (size_t i = 0; i < arrayMap[top->getNode()].size(); i++) {
         size_t validIdx = arrayMap[top->getNode()][i];
         if (validIdx >= top->getChildNum()) break;
         childENode.push_back(top->getChild(validIdx));
       }
-      if (childENode.size() == top->getChildNum()) continue;
-      else {
-        top->child = std::vector<ENode*>(childENode);
-      }
+      if (childENode.size() == top->getChildNum())
+        continue;
+      else { top->child = std::vector<ENode*>(childENode); }
     }
     for (ENode* child : top->child) {
       if (child) s.push(child);
@@ -1802,7 +1800,7 @@ void removeDummyDim(graph* g) {
     if (!node->isArray()) continue;
     std::vector<int> validIndex;
     std::vector<int> validDim;
-    for (size_t i = 0; i < node->dimension.size(); i ++) {
+    for (size_t i = 0; i < node->dimension.size(); i++) {
       if (node->dimension[i] != 1) {
         validIndex.push_back(i);
         validDim.push_back(node->dimension[i]);
@@ -1825,10 +1823,8 @@ void removeDummyDim(graph* g) {
   }
   for (Node* mem : g->memory) {
     std::vector<int> validDim;
-    for (size_t i = 0; i < mem->dimension.size(); i ++) {
-      if (mem->dimension[i] != 1) {
-        validDim.push_back((mem->dimension[i]));
-      }
+    for (size_t i = 0; i < mem->dimension.size(); i++) {
+      if (mem->dimension[i] != 1) { validDim.push_back((mem->dimension[i])); }
     }
     if (validDim.size() == mem->dimension.size()) continue;
     mem->dimension = std::vector<int>(validDim);
@@ -1843,8 +1839,8 @@ void removeDummyDim(graph* g) {
     for (Node* port : mem->member) {
       clock = port->clock;
       // Assert(!clock || clock == newClock, "memory %s has multiple clocks", mem->name.c_str());
-      if (port->type == NODE_READER) readerCount ++;
-      if (port->type == NODE_WRITER) writerCount ++;
+      if (port->type == NODE_READER) readerCount++;
+      if (port->type == NODE_WRITER) writerCount++;
     }
     Assert(writerCount == 1 && readerCount > 0, "memory %s has multiple writers", mem->name.c_str());
     /* creating registers */
@@ -1872,10 +1868,9 @@ void removeDummyDim(graph* g) {
         port->assignTree.clear();
       }
     }
-      mem->status = DEAD_NODE;
+    mem->status = DEAD_NODE;
   }
   g->memory.erase(
-    std::remove_if(g->memory.begin(), g->memory.end(), [](const Node* n) {return n->status == DEAD_NODE; }),
-    g->memory.end()
-  );
+      std::remove_if(g->memory.begin(), g->memory.end(), [](const Node* n) { return n->status == DEAD_NODE; }),
+      g->memory.end());
 }

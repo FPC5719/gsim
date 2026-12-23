@@ -33,7 +33,7 @@
 #define GSIM_CXX_VERSION "UNKNOWN"
 #endif
 
-ParsedAST parseFIR(const char *strbuf, size_t size);
+ParsedAST parseFIR(const char* strbuf, size_t size);
 void preorder_traversal(PNode* root);
 graph* AST2Graph(PNode* root);
 void inferAllWidth();
@@ -66,9 +66,9 @@ Config::Config() {
   DumpAssignTree = false;
   DumpConstStatus = false;
   TraceFst = false;
-  FstMaxArrayElems = 1 << 20; // 1M elements cap for waveform handle emission
+  FstMaxArrayElems = 1 << 20;  // 1M elements cap for waveform handle emission
   FstMaxArrayWidth = 1 << 24;
-  TraceFstNoNext = true;      // drop xxx$NEXT signals by default
+  TraceFstNoNext = true;  // drop xxx$NEXT signals by default
   ParseOnly = false;
   OutputDir = ".";
   SuperNodeMaxSize = 35;
@@ -96,26 +96,25 @@ static inline bool shouldDumpStage(const std::string& name) {
   return globalConfig.DumpStages.empty() || globalConfig.DumpStages.count(name);
 }
 
+#define FUNC_WRAPPER_INTERNAL(func, name, dumpCond)                                                                   \
+  do {                                                                                                                \
+    if (globalConfig.LogLevel > 0 && strlen(name) != 0) {                                                             \
+      fprintf(stderr, "[GSIM] %s begin\n", name);                                                                     \
+      fflush(stderr);                                                                                                 \
+    }                                                                                                                 \
+    struct timeval start = getTime();                                                                                 \
+    func;                                                                                                             \
+    struct timeval end = getTime();                                                                                   \
+    const char* label = strlen(name) ? name : "{" #func "}";                                                          \
+    showTime(label, start, end);                                                                                      \
+    if (globalConfig.LogLevel > 0 && strlen(name) != 0) {                                                             \
+      fprintf(stderr, "[GSIM] %s done\n", name);                                                                      \
+      fflush(stderr);                                                                                                 \
+    }                                                                                                                 \
+    if (dumpCond && globalConfig.EnableDumpGraph && shouldDumpStage(name)) g->dump(std::to_string(dumpIdx++) + name); \
+  } while (0)
 
-#define FUNC_WRAPPER_INTERNAL(func, name, dumpCond) \
-  do { \
-    if (globalConfig.LogLevel > 0 && strlen(name) != 0) { \
-      fprintf(stderr, "[GSIM] %s begin\n", name); \
-      fflush(stderr); \
-    } \
-    struct timeval start = getTime(); \
-    func; \
-    struct timeval end = getTime(); \
-    const char* label = strlen(name) ? name : "{" #func "}"; \
-    showTime(label, start, end); \
-    if (globalConfig.LogLevel > 0 && strlen(name) != 0) { \
-      fprintf(stderr, "[GSIM] %s done\n", name); \
-      fflush(stderr); \
-    } \
-    if (dumpCond && globalConfig.EnableDumpGraph && shouldDumpStage(name)) g->dump(std::to_string(dumpIdx ++) + name); \
-  } while(0)
-
-#define FUNC_TIMER(func)         FUNC_WRAPPER_INTERNAL(func, "", false)
+#define FUNC_TIMER(func) FUNC_WRAPPER_INTERNAL(func, "", false)
 #define FUNC_WRAPPER(func, name) FUNC_WRAPPER_INTERNAL(func, name, true)
 
 static void printVersionBrief() {
@@ -151,11 +150,12 @@ static void printUsage(const char* ProgName) {
             << "      --dump-assign-tree           Include assignTree structure in JSON dump (can be large).\n"
             << "      --dump-const-status          Dump per-node constant-analysis status before removing constants.\n"
             << "      --trace-fst                  Enable FST waveform support in generated C++ (defines FST_WAVE).\n"
-	    << "      --trace-fst-max-elems=[num]  Max array elements to emit FST handles (0 for unlimited, default: 1048576).\n"
-	    << "      --trace-fst-max-width=[num]  Max total array width in bits to emit FST handles (0 for unlimited, default: 16777216).\n"
+            << "      --trace-fst-max-elems=[num]  Max array elements to emit FST handles (0 for unlimited, default: "
+               "1048576).\n"
+            << "      --trace-fst-max-width=[num]  Max total array width in bits to emit FST handles (0 for unlimited, "
+               "default: 16777216).\n"
             << "      --trace-fst-no-next=[0|1]    Filter next-state signals (xxx$NEXT); default 1 = filter out.\n"
-            << "      --parse-only                 [Debug] Stop immediately after parseFIR and exit.\n"
-            ;
+            << "      --parse-only                 [Debug] Stop immediately after parseFIR and exit.\n";
 }
 
 static char* parseCommandLine(int argc, char** argv) {
@@ -163,7 +163,7 @@ static char* parseCommandLine(int argc, char** argv) {
     printUsage(argv[0]);
     std::cout.flush();
     fflush(nullptr);
-    _exit(EXIT_SUCCESS); // avoid running atexit/destructors which crash in full-static
+    _exit(EXIT_SUCCESS);  // avoid running atexit/destructors which crash in full-static
   }
 
   enum LongOptionIndex {
@@ -223,99 +223,96 @@ static char* parseCommandLine(int argc, char** argv) {
   int option_index;
   while ((Option = getopt_long(argc, argv, "-hv", Table, &option_index)) != -1) {
     switch (Option) {
-      case 0: switch (option_index) {
-                case OPT_DUMP:
-                  globalConfig.EnableDumpGraph = true;
-                  globalConfig.DumpGraphDot = true;
-                  globalConfig.DumpGraphJson = true;
-                  explicitJson = explicitDot = false;
-                  break;
-                case OPT_DIR: globalConfig.OutputDir = optarg; break;
-                case OPT_SUPER_MAX: sscanf(optarg, "%d", &globalConfig.SuperNodeMaxSize); break;
-                case OPT_CPP_MAX: sscanf(optarg, "%d", &globalConfig.cppMaxSizeKB); break;
-                case OPT_SEP_MOD: globalConfig.sep_module = optarg; break;
-                case OPT_SEP_AGGR: globalConfig.sep_aggr = optarg; break;
-                case OPT_WHEN_SIZE: sscanf(optarg, "%d", &globalConfig.MergeWhenSize); break;
-                case OPT_WHEN2MUX: sscanf(optarg, "%d", &globalConfig.When2muxBound); break;
-                case OPT_LOG_LEVEL: sscanf(optarg, "%d", &globalConfig.LogLevel); break;
-                case OPT_THREADS: {
-                  int requested = 0;
-                  /* Fewer than one worker leaves the parser tasks unclaimed. */
-                  if (sscanf(optarg, "%d", &requested) != 1 || requested < 1) {
-                    fprintf(stderr, "Error: --threads expects a positive number, got '%s'.\n", optarg);
-                    printUsage(argv[0]);
-                    std::cout.flush();
-                    fflush(nullptr);
-                    _exit(EXIT_FAILURE);
-                  }
-                  globalConfig.NumThreads = capThreads(requested);
-                  if (globalConfig.NumThreads != requested) {
-                    fprintf(stderr, "Warning: --threads=%d exceeds the %d CPUs available here, using %d.\n",
-                        requested, globalConfig.NumThreads, globalConfig.NumThreads);
-                  }
-                  break;
-                }
-                case OPT_DUMP_JSON:
-                  if (explicitDot) {
-                    fprintf(stderr, "Error: --dump-json and --dump-dot cannot be used together.\n");
-                    printUsage(argv[0]);
-                    std::cout.flush();
-                    fflush(nullptr);
-                    _exit(EXIT_FAILURE);
-                  }
-                  globalConfig.EnableDumpGraph = true;
-                  globalConfig.DumpGraphJson = true;
-                  explicitJson = true;
-                  globalConfig.DumpGraphDot = false;
-                  break;
-                case OPT_DUMP_DOT:
-                  if (explicitJson) {
-                    fprintf(stderr, "Error: --dump-json and --dump-dot cannot be used together.\n");
-                    printUsage(argv[0]);
-                    std::cout.flush();
-                    fflush(nullptr);
-                    _exit(EXIT_FAILURE);
-                  }
-                  globalConfig.EnableDumpGraph = true;
-                  globalConfig.DumpGraphDot = true;
-                  explicitDot = true;
-                  globalConfig.DumpGraphJson = false;
-                  break;
-                case OPT_DUMP_STAGES:
-                  globalConfig.EnableDumpGraph = true;
-                  globalConfig.DumpStages = parseStageList(optarg);
-                  break;
-                case OPT_DUMP_ASSIGN_TREE:
-                  globalConfig.DumpAssignTree = true;
-                  break;
-                case OPT_DUMP_CONST_STATUS:
-                  globalConfig.DumpConstStatus = true;
-                  break;
-                case OPT_TRACE_FST:
-                  globalConfig.TraceFst = true;
-                  break;
-                case OPT_TRACE_FST_MAX_ELEMS: {
-                  unsigned long long val = strtoull(optarg, nullptr, 0);
-                  globalConfig.FstMaxArrayElems = static_cast<size_t>(val);
-                  break;
-                }
-                case OPT_TRACE_FST_MAX_WIDTH: {
-                  unsigned long long val = strtoull(optarg, nullptr, 0);
-                  globalConfig.FstMaxArrayWidth = static_cast<size_t>(val);
-                  break;
-                }
-                case OPT_TRACE_FST_NO_NEXT: {
-                  int v = atoi(optarg);
-                  globalConfig.TraceFstNoNext = (v != 0);
-                  break;
-                }
-                case OPT_PARSE_ONLY:
-                  globalConfig.ParseOnly = true;
-                  break;
-                default: printUsage(argv[0]); std::cout.flush(); fflush(nullptr); _exit(EXIT_SUCCESS);
-              }
-              break;
-      case 1: return optarg; // InputFileName
+      case 0:
+        switch (option_index) {
+          case OPT_DUMP:
+            globalConfig.EnableDumpGraph = true;
+            globalConfig.DumpGraphDot = true;
+            globalConfig.DumpGraphJson = true;
+            explicitJson = explicitDot = false;
+            break;
+          case OPT_DIR: globalConfig.OutputDir = optarg; break;
+          case OPT_SUPER_MAX: sscanf(optarg, "%d", &globalConfig.SuperNodeMaxSize); break;
+          case OPT_CPP_MAX: sscanf(optarg, "%d", &globalConfig.cppMaxSizeKB); break;
+          case OPT_SEP_MOD: globalConfig.sep_module = optarg; break;
+          case OPT_SEP_AGGR: globalConfig.sep_aggr = optarg; break;
+          case OPT_WHEN_SIZE: sscanf(optarg, "%d", &globalConfig.MergeWhenSize); break;
+          case OPT_WHEN2MUX: sscanf(optarg, "%d", &globalConfig.When2muxBound); break;
+          case OPT_LOG_LEVEL: sscanf(optarg, "%d", &globalConfig.LogLevel); break;
+          case OPT_THREADS: {
+            int requested = 0;
+            /* Fewer than one worker leaves the parser tasks unclaimed. */
+            if (sscanf(optarg, "%d", &requested) != 1 || requested < 1) {
+              fprintf(stderr, "Error: --threads expects a positive number, got '%s'.\n", optarg);
+              printUsage(argv[0]);
+              std::cout.flush();
+              fflush(nullptr);
+              _exit(EXIT_FAILURE);
+            }
+            globalConfig.NumThreads = capThreads(requested);
+            if (globalConfig.NumThreads != requested) {
+              fprintf(stderr, "Warning: --threads=%d exceeds the %d CPUs available here, using %d.\n", requested,
+                      globalConfig.NumThreads, globalConfig.NumThreads);
+            }
+            break;
+          }
+          case OPT_DUMP_JSON:
+            if (explicitDot) {
+              fprintf(stderr, "Error: --dump-json and --dump-dot cannot be used together.\n");
+              printUsage(argv[0]);
+              std::cout.flush();
+              fflush(nullptr);
+              _exit(EXIT_FAILURE);
+            }
+            globalConfig.EnableDumpGraph = true;
+            globalConfig.DumpGraphJson = true;
+            explicitJson = true;
+            globalConfig.DumpGraphDot = false;
+            break;
+          case OPT_DUMP_DOT:
+            if (explicitJson) {
+              fprintf(stderr, "Error: --dump-json and --dump-dot cannot be used together.\n");
+              printUsage(argv[0]);
+              std::cout.flush();
+              fflush(nullptr);
+              _exit(EXIT_FAILURE);
+            }
+            globalConfig.EnableDumpGraph = true;
+            globalConfig.DumpGraphDot = true;
+            explicitDot = true;
+            globalConfig.DumpGraphJson = false;
+            break;
+          case OPT_DUMP_STAGES:
+            globalConfig.EnableDumpGraph = true;
+            globalConfig.DumpStages = parseStageList(optarg);
+            break;
+          case OPT_DUMP_ASSIGN_TREE: globalConfig.DumpAssignTree = true; break;
+          case OPT_DUMP_CONST_STATUS: globalConfig.DumpConstStatus = true; break;
+          case OPT_TRACE_FST: globalConfig.TraceFst = true; break;
+          case OPT_TRACE_FST_MAX_ELEMS: {
+            unsigned long long val = strtoull(optarg, nullptr, 0);
+            globalConfig.FstMaxArrayElems = static_cast<size_t>(val);
+            break;
+          }
+          case OPT_TRACE_FST_MAX_WIDTH: {
+            unsigned long long val = strtoull(optarg, nullptr, 0);
+            globalConfig.FstMaxArrayWidth = static_cast<size_t>(val);
+            break;
+          }
+          case OPT_TRACE_FST_NO_NEXT: {
+            int v = atoi(optarg);
+            globalConfig.TraceFstNoNext = (v != 0);
+            break;
+          }
+          case OPT_PARSE_ONLY: globalConfig.ParseOnly = true; break;
+          default:
+            printUsage(argv[0]);
+            std::cout.flush();
+            fflush(nullptr);
+            _exit(EXIT_SUCCESS);
+        }
+        break;
+      case 1: return optarg;  // InputFileName
       case 'd':
         globalConfig.EnableDumpGraph = true;
         globalConfig.DumpGraphDot = true;
@@ -338,7 +335,7 @@ static char* parseCommandLine(int argc, char** argv) {
   assert(0);
 }
 
-static const char* readFile(const char *InputFileName, size_t &size) {
+static const char* readFile(const char* InputFileName, size_t& size) {
   int fd = open(InputFileName, O_RDONLY);
   assert(fd != -1);
   struct stat sb;
@@ -349,7 +346,7 @@ static const char* readFile(const char *InputFileName, size_t &size) {
     close(fd);
     return nullptr;
   }
-  const char *buf = (const char *)mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
+  const char* buf = (const char*)mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
   assert(buf != MAP_FAILED);
   close(fd);
   return buf;
@@ -369,24 +366,21 @@ int main(int argc, char** argv) {
 
   graph* g = NULL;
   static int dumpIdx = 0;
-  const char *InputFileName = parseCommandLine(argc, argv);
+  const char* InputFileName = parseCommandLine(argc, argv);
 
   if (!globalConfig.ParseOnly) {
     std::error_code ec;
     std::filesystem::create_directories(globalConfig.OutputDir, ec);
-    Assert(!ec,
-           "Failed to prepare output directory '%s': %s",
-           globalConfig.OutputDir.c_str(),
-           ec.message().c_str());
+    Assert(!ec, "Failed to prepare output directory '%s': %s", globalConfig.OutputDir.c_str(), ec.message().c_str());
   }
 
   size_t size = 0;
-  const char *strbuf = nullptr;
+  const char* strbuf = nullptr;
   FUNC_TIMER(strbuf = readFile(InputFileName, size));
 
   ParsedAST ast;
   FUNC_TIMER(ast = parseFIR(strbuf, size));
-  if (strbuf) munmap(const_cast<char *>(strbuf), size);
+  if (strbuf) munmap(const_cast<char*>(strbuf), size);
 
   if (globalConfig.ParseOnly) {
     ast.clear();
@@ -395,7 +389,7 @@ int main(int argc, char** argv) {
   }
 
   FUNC_WRAPPER(g = AST2Graph(ast.root), "Init");
-  ast.clear(); 
+  ast.clear();
   // Currently GSIM doesn't use threads anymore after this point
   // So release memory for other threads manually here
   // Remove this if GSIM itself got multi-threaded in future
@@ -417,7 +411,8 @@ int main(int argc, char** argv) {
 
   FUNC_TIMER(g->splitNodes());
 
-  if (globalConfig.EnableDumpGraph && shouldDumpStage("AfterSplitNodes")) g->dump(std::to_string(dumpIdx ++) + "AfterSplitNodes");
+  if (globalConfig.EnableDumpGraph && shouldDumpStage("AfterSplitNodes"))
+    g->dump(std::to_string(dumpIdx++) + "AfterSplitNodes");
 
   FUNC_WRAPPER(g->removeDeadNodes(), "RemoveDeadNodes1");
 

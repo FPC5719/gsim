@@ -2,6 +2,7 @@
 #define CONFIG_H
 
 #include <cstddef>
+#include <map>
 #include <set>
 #include <string>
 
@@ -26,6 +27,7 @@ struct Config {
   int LogLevel;
   int NumThreads;
   std::set<std::string> DumpStages;
+  std::map<std::string, std::string> ElabChoices;
   Config();
 };
 

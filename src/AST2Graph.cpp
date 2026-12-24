@@ -3,6 +3,7 @@
 */
 
 #include "common.h"
+#include "ModuleElaborator.h"
 #include <stack>
 #include <map>
 #include <utility>
@@ -26,15 +27,34 @@
 int p_stoi(const char* str);
 TypeInfo* visitType(graph* g, PNode* ptype, NodeType parentType);
 ASTExpTree* visitExpr(graph* g, PNode* expr);
-void visitStmts(graph* g, PNode* stmts);
-void visitWhenStmts(graph* g, PNode* stmts);
-void visitWhen(graph* g, PNode* when);
 void removeDummyDim(graph* g);
 ENode* getWhenEnode(ExpTree* valTree, int depth);
 void fillEmptyWhen(ExpTree* newTree, ENode* oldNode);
 
-/* map between module name and module pnode*/
-static std::map<std::string, PNode*> moduleMap;
+/* Context for the recursive module/statement walk.
+
+When an instance is visited, resolveInstance() selects its target and computes the child's
+environment, then a child ModuleVisitor carries that environment through the child module's
+statements. Keeping this context here avoids a global choice-env stack or threading choice
+parameters through the graph-lowering helpers, which do not need them.
+
+Most individual lowering operations (types, expressions, connects, registers, memories) remain
+free functions because they only use the graph and the existing graph-construction state.
+*/
+struct ModuleVisitor {
+  graph* g;
+  const ModuleElaborator& elaborator;  // circuit-wide, statically validated instance metadata.
+  const ModuleElaborator::Env& env;  // the choice environment for this particular elaborated module instance.
+
+  void visitModule(PNode* module);
+  void visitInst(PNode* inst);
+  void visitStmts(PNode* stmts);
+  void visitStmt(PNode* stmt);
+  void visitWhen(PNode* when);
+  void visitWhenStmts(PNode* stmts);
+  void visitWhenStmt(PNode* stmt);
+};
+
 /* prefix trace for flattening.
   e.g. module1, module1$module2, module1$bundle1$$member3...
   push a separator+name every we get into a module of a
@@ -261,6 +281,7 @@ void visitTopPorts(graph* g, PNode* ports) {
   // visit all ports
   for (int i = 0; i < ports->getChildNum(); i++) {
     PNode* port = ports->getChild(i);
+    if (port->getChild(0)->type == P_CHOICE_TYPE) continue;
     TypeInfo* info = visitPort(g, port, P_CIRCUIT);
     for (auto entry : info->members) {
       Node* node = entry.first;
@@ -495,12 +516,12 @@ ASTExpTree* visitExpr(graph* g, PNode* expr) {
 /*
 module: Module ALLID ':' info INDENT ports statements DEDENT { $$ = newNode(P_MOD, synlineno(), $4, $2, 2, $6, $7); }
 */
-void visitModule(graph* g, PNode* module) {
+void ModuleVisitor::visitModule(PNode* module) {
   TYPE_CHECK(module, 2, 2, P_MOD);
-  // printf("visit module %s\n", module->name.c_str());
 
   PNode* ports = module->getChild(0);
   for (int i = 0; i < ports->getChildNum(); i++) {
+    if (ports->getChild(i)->getChild(0)->type == P_CHOICE_TYPE) continue;
     TypeInfo* portInfo = visitPort(g, ports->getChild(i), P_MOD);
 
     for (auto entry : portInfo->members) {
@@ -510,8 +531,7 @@ void visitModule(graph* g, PNode* module) {
     for (AggrParentNode* aggr : portInfo->aggrParent) { addAggr(aggr->name, aggr); }
   }
 
-  visitStmts(g, module->getChild(1));
-  // printf("leave module %s\n", module->name.c_str());
+  visitStmts(module->getChild(1));
 }
 /*
 extmodule: Extmodule ALLID ':' info INDENT ports ext_defname params DEDENT  { $$ = newNode(P_EXTMOD, synlineno(), $4,
@@ -556,6 +576,7 @@ void visitExtModule(graph* g, PNode* module) {
     addSignal(extNode->name, extNode);
     PNode* ports = module->getChild(0);
     for (int i = 0; i < ports->getChildNum(); i++) {
+      if (ports->getChild(i)->getChild(0)->type == P_CHOICE_TYPE) continue;
       TypeInfo* portInfo = visitPort(g, ports->getChild(i), P_EXTMOD);
       for (auto entry : portInfo->members) {
         if (entry.first->isClock) {
@@ -829,17 +850,13 @@ static void visitChirrtlMemory(graph* g, PNode* mem) {
 /*
 | Inst ALLID Of ALLID info    { $$ = newNode(P_INST, synlineno(), $5, $2, 0); $$->appendExtraInfo($4); }
 */
-void visitInst(graph* g, PNode* inst) {
-  TYPE_CHECK(inst, 0, 0, P_INST);
-  Assert(inst->getExtraNum() >= 1 && moduleMap.find(inst->getExtra(0)) != moduleMap.end(),
-         "Module %s is not defined!\n", inst->getExtra(0));
-  PNode* module = moduleMap[inst->getExtra(0)];
+void ModuleVisitor::visitInst(PNode* inst) {
+  auto [module, actuals] = elaborator.resolveInstance(inst, env);
   prefix_append(SEP_MODULE, inst->name);
   moduleInstances.insert(topPrefix());
   switch (module->type) {
-    case P_MOD: visitModule(g, module); break;
+    case P_MOD: ModuleVisitor{g, elaborator, actuals}.visitModule(module); break;
     case P_EXTMOD: visitExtModule(g, module); break;
-    case P_INTMOD: TODO();
     default: Panic();
   }
   prefix_pop();
@@ -1312,29 +1329,30 @@ void visitWhenStop(graph* g, PNode* stop) {
 }
 
 /* return the lvalue node */
-void visitWhenStmt(graph* g, PNode* stmt) {
+void ModuleVisitor::visitWhenStmt(PNode* stmt) {
   switch (stmt->type) {
     case P_NODE: visitNode(g, stmt); break;  // local nodes
     case P_CONNECT: visitWhenConnect(g, stmt); break;
-    case P_WHEN: visitWhen(g, stmt); break;
+    case P_WHEN: visitWhen(stmt); break;
     case P_WIRE_DEF: visitWireDef(g, stmt); break;
     case P_PRINTF: visitWhenPrintf(g, stmt); break;
     case P_ASSERT: visitWhenAssert(g, stmt); break;
     case P_STOP: visitWhenStop(g, stmt); break;
-    case P_INST: visitInst(g, stmt); break;
+    case P_INST:
+    case P_PARAM_INST_CHOICE: visitInst(stmt); break;
     case P_REG_DEF: visitRegDef(g, stmt, P_REG_DEF); break;
     case P_REG_RESET_DEF: visitRegDef(g, stmt, P_REG_RESET_DEF); break;
     case P_READ:
     case P_WRITE:
     case P_READWRITER:
     case P_INFER: visitChirrtlMemPort(g, stmt); break;
-    case P_STATEMENTS: visitWhenStmts(g, stmt); break;
+    case P_STATEMENTS: visitWhenStmts(stmt); break;
     default: printf("Invalid type %d %d\n", stmt->type, stmt->lineno); Panic();
   }
 }
-void visitWhenStmts(graph* g, PNode* stmts) {
+void ModuleVisitor::visitWhenStmts(PNode* stmts) {
   TYPE_CHECK(stmts, 0, INT32_MAX, P_STATEMENTS);
-  for (int i = 0; i < stmts->getChildNum(); i++) { visitWhenStmt(g, stmts->getChild(i)); }
+  for (PNode* stmt : stmts->child) visitWhenStmt(stmt);
 }
 
 Node* allocCondNode(ASTExpTree* condExp, PNode* when) {
@@ -1348,16 +1366,16 @@ Node* allocCondNode(ASTExpTree* condExp, PNode* when) {
 /*
 | When expr ':' info INDENT statements DEDENT when_else   { $$ = newNode(P_WHEN, $2->lineno, $4, NULL, 3, $2, $6, $8); }
 */
-void visitWhen(graph* g, PNode* when) {
+void ModuleVisitor::visitWhen(PNode* when) {
   TYPE_CHECK(when, 3, 3, P_WHEN);
   ASTExpTree* condExp = visitExpr(g, when->getChild(0));
   Node* condNode = allocCondNode(condExp, when);
   // allocWhenId(when); distinguish when through condNode rather than id
   whenTrace.push_back(std::make_pair(true, condNode));
-  visitWhenStmts(g, when->getChild(1));
+  visitWhenStmts(when->getChild(1));
 
   whenTrace.back().first = false;
-  visitWhenStmts(g, when->getChild(2));
+  visitWhenStmts(when->getChild(2));
 
   whenTrace.pop_back();
 }
@@ -1478,13 +1496,15 @@ synlineno(), $13, $12, 3, $3, $5, $7); $$->appendExtraInfo($9); } | Assert '(' e
 info { $$ = newNode(P_ASSERT, synlineno(), $11, NULL, 3, $3, $5, $7); $$->appendExtraInfo($9); } | Skip info { $$ =
 NULL; }
 */
-void visitStmt(graph* g, PNode* stmt) {
+void ModuleVisitor::visitStmt(PNode* stmt) {
   stmtsNodes.clear();
   switch (stmt->type) {
     case P_WIRE_DEF: visitWireDef(g, stmt); break;
     case P_REG_DEF: visitRegDef(g, stmt, P_REG_DEF); break;
     case P_REG_RESET_DEF: visitRegDef(g, stmt, P_REG_RESET_DEF); break;
-    case P_INST: visitInst(g, stmt); break;
+    case P_INST:
+    case P_PARAM_INST_CHOICE: visitInst(stmt); break;
+    case P_PROP_ASSIGN: break;  // Consumed by ModuleElaborator.
     case P_SEQ_MEMORY: visitChirrtlMemory(g, stmt); break;
     case P_COMB_MEMORY: visitChirrtlMemory(g, stmt); break;
     case P_READ:
@@ -1494,13 +1514,13 @@ void visitStmt(graph* g, PNode* stmt) {
     case P_CONNECT: visitConnect(g, stmt); break;
     case P_PAR_CONNECT: visitPartialConnect(g, stmt); break;
     case P_WHEN:
-      visitWhen(g, stmt);
+      visitWhen(stmt);
       saveWhenTree();
       break;
     case P_PRINTF: visitPrintf(g, stmt); break;
     case P_ASSERT: visitAssert(g, stmt); break;
     case P_STOP: visitStop(g, stmt); break;
-    case P_STATEMENTS: visitStmts(g, stmt); break;
+    case P_STATEMENTS: visitStmts(stmt); break;
     default: printf("invalid stmt type %d in lineno %d\n", stmt->type, stmt->lineno); Panic();
   }
 }
@@ -1509,19 +1529,21 @@ void visitStmt(graph* g, PNode* stmt) {
 statements: { $$ = new PNode(P_STATEMENTS, synlineno()); }
     | statements statement { $$ =  $1; $1->appendChild($2); }
 */
-void visitStmts(graph* g, PNode* stmts) {
+void ModuleVisitor::visitStmts(PNode* stmts) {
   TYPE_CHECK(stmts, 0, INT32_MAX, P_STATEMENTS);
-  for (int i = 0; i < stmts->getChildNum(); i++) { visitStmt(g, stmts->getChild(i)); }
+  for (PNode* stmt : stmts->child) visitStmt(stmt);
 }
 
 /*
   module: Module ALLID ':' info INDENT ports statements DEDENT { $$ = newNode(P_MOD, synlineno(), $4, $2, 2, $6, $7); }
   children: ports, statments
 */
-void visitTopModule(graph* g, PNode* topModule) {
+static void visitTopModule(graph* g, PNode* root) {
+  ModuleElaborator elaborator(root);
+  auto [topModule, env] = elaborator.resolveTop(globalConfig.ElabChoices);
   TYPE_CHECK(topModule, 2, 2, P_MOD);
   visitTopPorts(g, topModule->getChild(0));
-  visitStmts(g, topModule->getChild(1));
+  ModuleVisitor{g, elaborator, env}.visitStmts(topModule->getChild(1));
 }
 
 void updatePrevNext(Node* n) {
@@ -1594,15 +1616,7 @@ graph* AST2Graph(PNode* root) {
   graph* g = new graph();
   g->name = root->name;
 
-  PNode* topModule = NULL;
-
-  for (int i = 0; i < root->getChildNum(); i++) {
-    PNode* module = root->getChild(i);
-    if (strcmp(module->name, root->name) == 0) { topModule = module; }
-    moduleMap[module->name] = module;
-  }
-  Assert(topModule, "Top module can not be NULL\n");
-  visitTopModule(g, topModule);
+  visitTopModule(g, root);
 
   /* infer memory port (NODE_INFER) */
   for (auto it = allSignals.begin(); it != allSignals.end(); it++) {
@@ -1717,7 +1731,6 @@ graph* AST2Graph(PNode* root) {
 #ifdef ORDERED_TOPO_SORT
   std::sort(g->supersrc.begin(), g->supersrc.end(), [](SuperNode* a, SuperNode* b) { return a->id < b->id; });
 #endif
-  moduleMap.clear();
   return g;
 }
 
